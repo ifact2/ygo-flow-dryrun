@@ -3,6 +3,10 @@
 
 本仓库的变更记录。仓库处于**高频开发状态**：main 直推、无版本化发布、无稳定性保证；API/DSL 可能随时变化。设计/文档与代码的时间差请先读 README 顶部说明。
 
+## 2027-01-01 — 文档澄清：chain 空块 vs 宏内不发动
+
+- 澄清 `chain <卡> { }` 空块 = 只声明发动、不写显式结算步骤（`effect { }` 可省略）；要表示不发动登场诱发用 `chain_pass`，或在 `spsummon_effect` 宏里写空块/`pass`/`effect_no`。README、`docs/design-20270101.md`、`DRYRUN.md` 同步（不改代码/测试）。
+
 ## 2027-01-01 — 同步 fork `1e81713`（chain 对同名卡 effect_yn 隐含 yes）
 
 ### 代码

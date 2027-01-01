@@ -42,8 +42,10 @@ the cheap static `flow_check` (the separate `ygo-flow` repository).
 - `chain <card>` also answers a same-card `select_effect_yn`/`select_yesno`
   window with `yes` (when a `yes` offer exists and `params.card` matches the
   step's card selector), ahead of `auto.select_effect_yn`; a window for another
-  card is left to auto / the normal path.  An empty `effect { }` on a chain of
-  a summoned card declares "do not activate the optional trigger".
+  card is left to auto / the normal path.  `chain <card> { }` activates with no
+  explicit resolution steps (`effect { }` may be omitted); to decline an optional
+  trigger use `chain_pass`, or an empty/`pass`/`effect_no` body in the
+  `spsummon_effect` macro.
 - Prompts WindBot answers without the controller (`select_place` etc.) get a
   deterministic legal default + warning `mechanic_auto_default`; explicit
   `place`, mechanic-prompt mapping and the default-override chain are supported.
