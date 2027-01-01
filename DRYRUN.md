@@ -1,0 +1,77 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+# ygo-flow-dryrun — entry points and semantics
+
+> **2027-01-01 同步。** 本文件描述本仓库当前入口与语义；代码已同步到私有 fork `680d680`（`src/dryrun/` 15 文件，9 个 dryrun 测试文件 / 81 tests），2027-01-01 设计见 [docs/design-20270101.md](docs/design-20270101.md)。
+
+Snapshot dry-run for `ygo-flow/1`: restore an ocgcore duel snapshot into a
+fresh WASM module and step a flow through the real engine.  This complements
+the cheap static `flow_check` (the separate `ygo-flow` repository).
+
+## Entry points
+
+- Library: `src/dryrun/{types,flow-engine,offers,observation,mechanic-defaults,dryrun,runtime,cards,server,assertions,premises,resolution,process-listeners,selfplay,endgame}.ts`
+- HTTP sidecar: `dryrun-server.ts`; build with `node scripts/build-dryrun.js` → `dist-dryrun/`.
+- Tests: 9 dryrun spec files; run the full suite with `npx jest --runInBand`
+  (needs `YGOPRO_DIR` with `cards.cdb` and `script/`).
+- Image: `Dockerfile.dryrun` (built from a local `ygo-srvpro2:aa4311f` image;
+  `NODE_PATH=/usr/src/app/node_modules`).
+- Full contract: [docs/core-dryrun-contract.md](docs/core-dryrun-contract.md).
+- srvpro2 snapshot-channel patch: [patches/srvpro2-core-dryrun.patch](patches/srvpro2-core-dryrun.patch)
+  (base ElderLich/srvpro2 `aa4311f`).
+
+## Environment
+
+- `CORE_DRYRUN_HOST` (default `0.0.0.0`), `CORE_DRYRUN_PORT` (default `7924`).
+- `CORE_DRYRUN_TOKEN` or `CORE_DRYRUN_TOKEN_FILE` — shared token for `POST /dryrun`.
+  The server warns if none is configured; keep it on a private network in any case.
+- `YGOPRO_DIR` (default `/app/ygopro`) — must contain `cards.cdb` and `script/`;
+  `CORE_DRYRUN_CARDS` / `CORE_DRYRUN_SCRIPTS` override the two paths.
+- `CORE_DRYRUN_MAX_BODY_BYTES` (default 128 MiB), `CORE_DRYRUN_VERBOSE=1`.
+- `CORE_DRYRUN_MAX_CONCURRENT` (default 1) — simultaneous `/dryrun`/`/counterfactual` executions.
+- `CORE_DRYRUN_MAX_QUEUE` (default 8) — waiters allowed before `503 busy`.
+
+## Semantics (same as the Python ygo-flow/1 engine)
+
+- Step matching: `peek` / `advance` / `try_execute` / `execute_step` /
+  `execute_auto` and the tri-state state conditions are ported 1:1 from the
+  `ygo-flow` Python engine; step ordinals are 1-based pre-order primitive steps.
+- `select_chain` windows (both players): explicit `chain`/`chain_pass` steps apply
+  on all our windows; otherwise auto / response-plan / phase-plan / default
+  overrides are tried, then a mechanical pass (or first forced offer with
+  warning `forced_chain_assumed_first`).
+- Prompts WindBot answers without the controller (`select_place` etc.) get a
+  deterministic legal default + warning `mechanic_auto_default`; explicit
+  `place`, mechanic-prompt mapping and the default-override chain are supported.
+- `select_unselect_card` is answered by an existing `select_card` step: the
+  engine toggles the strict target set (cancel extra selections, then select
+  missing ones), emits `finish` after `min`/the requested `count`, and treats
+  `count=0` as a cancel/empty selection. Too few candidates interrupt with
+  `step_no_legal_mapping`.
+- `assert` checkpoints, `phase` / `opp phase` anchors, `opp` scopes, per-action
+  resolution tracking, optimistic unknown classification and the L4 self-play /
+  single-turn endgame helpers are included; see the 2027-01-01 design brief.
+- Opponent non-chain auto prompts: deterministic passive default + warning
+  `opponent_auto_default`.
+- A flow whose steps run out is `flow_completed`; reaching an opponent own-turn
+  decision stops with `opponent_decision`; engine end stops with `duel_end`.
+- Hypothesis branches re-enter from the same snapshot and fire on a specific
+  opponent `select_chain` window (see the contract, §6).
+
+## Boundaries
+
+- The snapshot (~16.7 MB of WASM linear memory) does not contain the pending
+  ResponseBase message or the phase/turn: the snapshot channel / `duel_context`
+  supplies those separately.
+- No full general response-policy engine: support is limited to explicit
+  steps, auto/response/phase plans, default overrides and mechanical defaults.
+  No opponent model beyond one hypothesis, `opp` scope driving and greedy
+  stand-ins; no hypothetical hand injection; no `select_sum` / `announce_*` /
+  `select_counter`; `select_card` hint_name is unavailable.
+- Live pending snapshots were exercised in a 2026-12-27 test-bypass integration
+  run (five calls, all available and ok); the error-feedback loop and
+  hypothesis branches were not triggered live (unit tests only).
+- Licence: AGPL-3.0-or-later for the fork additions, as decided on 2026-12-27;
+  the bundled ocgcore WASM provenance uncertainty is documented in README and
+  THIRD_PARTY_NOTICES.md. The 2027-01-01 design is described in
+  docs/design-20270101.md; the field-level contract summary still reflects the
+  2026-12-27 version.

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 YgoPlayer contributors
+# Sidecar image for ygo-core-dryrun.
+# Build context: the koishipro-core fork root after:
+#   node scripts/build-dryrun.js            (creates dist-dryrun/)
+#   docker build -f Dockerfile.dryrun -t ygo-core-dryrun:p6 .
+#
+# Reuses the already-present ygo-srvpro2:aa4311f image (node:24-alpine +
+# srvpro2's node_modules incl. koishipro-core deps) so no npm network access is
+# needed on the host. Relative imports resolve to the compiled fork in
+# /opt/core-dryrun; bare packages resolve via NODE_PATH.
+FROM ygo-srvpro2:aa4311f
+WORKDIR /opt/core-dryrun
+COPY dist-dryrun/ ./
+ENV NODE_PATH=/usr/src/app/node_modules
+ENV YGOPRO_DIR=/app/ygopro
+ENV CORE_DRYRUN_PORT=7924
+ENV CORE_DRYRUN_HOST=0.0.0.0
+EXPOSE 7924
+CMD ["node", "/opt/core-dryrun/dryrun-server.js"]

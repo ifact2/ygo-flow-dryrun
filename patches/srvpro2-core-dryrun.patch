@@ -1,0 +1,356 @@
+diff --git a/config.example.yaml b/config.example.yaml
+index fa1a09e..e8b3b84 100644
+--- a/config.example.yaml
++++ b/config.example.yaml
+@@ -2,6 +2,10 @@ host: "::"
+ port: 7911
+ apiHost: ""
+ apiPort: 7922
++coreDryrunPort: 0
++coreDryrunHost: ""
++coreDryrunToken: ""
++coreDryrunTokenFile: ""
+ dbHost: ""
+ dbPort: 5432
+ dbUser: postgres
+diff --git a/src/app.ts b/src/app.ts
+index 314d331..d785c4b 100644
+--- a/src/app.ts
++++ b/src/app.ts
+@@ -16,6 +16,7 @@ import { KoaService } from './services/koa-service';
+ import { FileResourceService } from './file-resource';
+ import { LegacyApiAuthService } from './services/legacy-api-auth-service';
+ import { LegacyApiModule } from './legacy-api/legacy-api-module';
++import { CoreDryrunModule } from './core-dryrun/core-dryrun-module';
+ import { TailModule } from './tail-module';
+ import { PreJoinModule } from './pre-join';
+ import { PluginLoader } from './plugin-loader';
+@@ -57,8 +58,9 @@ export const app = core
+   .use(RoomModule)
+   .use(FeatsModule)
+   .use(LegacyApiModule)
++  .use(CoreDryrunModule)
+   .use(PreJoinModule)
+   .use(PluginLoader())
+   .use(JoinHandlerModule)
+   .use(TailModule)
+-  .define();
++  .define();
+\ No newline at end of file
+diff --git a/src/config.ts b/src/config.ts
+index 7583ef7..ed5a512 100644
+--- a/src/config.ts
++++ b/src/config.ts
+@@ -16,6 +16,15 @@ export const defaultConfig = {
+   API_HOST: '',
+   // Legacy HTTP API port. Format: integer string. '0' means disabled.
+   API_PORT: '7922',
++
++  // P6 core dry-run snapshot channel port. Format: integer string. '0' means disabled.
++  CORE_DRYRUN_PORT: '0',
++  // Snapshot channel bind host. Empty means fallback to HOST.
++  CORE_DRYRUN_HOST: '',
++  // Shared token for the snapshot channel (header x-core-dryrun-token). Prefer the file variant.
++  CORE_DRYRUN_TOKEN: '',
++  // Path to a file containing the snapshot channel token (read once at init).
++  CORE_DRYRUN_TOKEN_FILE: '',
+   // PostgreSQL host. Empty means database disabled.
+   DB_HOST: '',
+   // PostgreSQL port. Format: integer string.
+@@ -322,4 +331,4 @@ export function loadConfig() {
+     obj: readConfig,
+     env: process.env,
+   });
+-}
++}
+\ No newline at end of file
+diff --git a/src/core-dryrun/core-dryrun-module.ts b/src/core-dryrun/core-dryrun-module.ts
+new file mode 100644
+index 0000000..a20546f
+--- /dev/null
++++ b/src/core-dryrun/core-dryrun-module.ts
+@@ -0,0 +1,6 @@
++import { AppContext, createAppContext } from 'nfkit';
++import { CoreDryrunSnapshotService } from './core-dryrun-snapshot-service';
++
++export const CoreDryrunModule = createAppContext()
++  .provide(CoreDryrunSnapshotService)
++  .define() as AppContext;
+diff --git a/src/core-dryrun/core-dryrun-snapshot-service.ts b/src/core-dryrun/core-dryrun-snapshot-service.ts
+new file mode 100644
+index 0000000..24413d1
+--- /dev/null
++++ b/src/core-dryrun/core-dryrun-snapshot-service.ts
+@@ -0,0 +1,242 @@
++import * as http from 'node:http';
++import { createHash, timingSafeEqual } from 'node:crypto';
++import * as fs from 'node:fs';
++import { Context } from '../app';
++import { RoomManager } from '../room';
++import { ConfigService } from '../services/config';
++import { Logger } from '../services/logger';
++
++const PROMPT_NAMES: Record<string, string> = {
++  YGOProMsgSelectIdleCmd: 'select_idle',
++  YGOProMsgSelectBattleCmd: 'select_battle',
++  YGOProMsgSelectCard: 'select_card',
++  YGOProMsgSelectChain: 'select_chain',
++  YGOProMsgSelectEffectYn: 'select_effect_yn',
++  YGOProMsgSelectOption: 'select_option',
++  YGOProMsgSelectPosition: 'select_position',
++  YGOProMsgSelectPlace: 'select_place',
++  YGOProMsgSelectDisField: 'select_place',
++  YGOProMsgSelectSum: 'select_sum',
++  YGOProMsgSelectTribute: 'select_tribute',
++  YGOProMsgSelectUnselectCard: 'select_unselect_card',
++  YGOProMsgSelectCounter: 'select_counter',
++  YGOProMsgAnnounceCard: 'announce_card',
++  YGOProMsgAnnounceNumber: 'announce_number',
++  YGOProMsgAnnounceAttrib: 'announce_attrib',
++  YGOProMsgAnnounceRace: 'announce_race',
++  YGOProMsgSortCard: 'sort_card',
++  YGOProMsgSelectYesNo: 'select_yesno',
++  YGOProMsgRockPaperScissors: 'rock_paper_scissors',
++};
++
++/**
++ * P6 enhanced flow validation: private, opt-in snapshot channel for the
++ * ygo-core-dryrun sidecar/agent. Entirely additive: only listens when
++ * CORE_DRYRUN_PORT is non-zero and a token is configured; it never changes
++ * duel state. The snapshot is taken from room.ocgcore (OcgcoreWorker) while a
++ * response request is pending and has NOT been answered yet.
++ */
++export class CoreDryrunSnapshotService {
++  private logger = this.ctx.get(() => Logger).createLogger(
++    'CoreDryrunSnapshotService',
++  );
++  private config = this.ctx.get(() => ConfigService).config;
++  private server?: http.Server;
++  private token = '';
++
++  constructor(private ctx: Context) {}
++
++  async init() {
++    const port = this.config.getInt('CORE_DRYRUN_PORT');
++    if (!port) {
++      return;
++    }
++    const tokenFile = this.config.getString('CORE_DRYRUN_TOKEN_FILE');
++    let token = '';
++    if (tokenFile) {
++      try {
++        token = fs.readFileSync(tokenFile, 'utf8').trim();
++      } catch (e) {
++        this.logger.error(
++          { error: (e as Error).message },
++          'Failed to read CORE_DRYRUN_TOKEN_FILE',
++        );
++      }
++    }
++    if (!token) {
++      token = (this.config.getString('CORE_DRYRUN_TOKEN') || '').trim();
++    }
++    if (!token) {
++      this.logger.error(
++        'CORE_DRYRUN_PORT is set but no token is configured; snapshot channel disabled',
++      );
++      return;
++    }
++    this.token = token;
++    const host =
++      this.config.getString('CORE_DRYRUN_HOST') ||
++      this.config.getString('HOST');
++    this.server = http.createServer((req, res) => {
++      this.handle(req, res).catch((e) => {
++        this.logger.warn({ error: (e as Error).message }, 'snapshot request failed');
++        this.json(res, 500, {
++          ok: false,
++          error: { code: 'internal_error', message: 'snapshot request failed' },
++        });
++      });
++    });
++    await new Promise<void>((resolve, reject) => {
++      this.server!.once('error', reject);
++      this.server!.listen(port, host, () => resolve());
++    });
++    this.logger.info(
++      { host, port },
++      'Core dry-run snapshot channel listening',
++    );
++  }
++
++  async stop() {
++    if (!this.server) return;
++    await new Promise<void>((resolve) => this.server!.close(() => resolve()));
++    this.server = undefined;
++  }
++
++  private json(res: http.ServerResponse, status: number, body: unknown) {
++    if (res.headersSent) return;
++    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
++    res.end(JSON.stringify(body));
++  }
++
++  private authorized(req: http.IncomingMessage): boolean {
++    const raw = req.headers['x-core-dryrun-token'];
++    let supplied = Array.isArray(raw) ? raw[0] : raw;
++    if (!supplied) {
++      const auth = req.headers.authorization;
++      if (typeof auth === 'string' && auth.toLowerCase().startsWith('bearer ')) {
++        supplied = auth.slice(7).trim();
++      }
++    }
++    if (!supplied) return false;
++    const a = Buffer.from(String(supplied));
++    const b = Buffer.from(this.token);
++    if (a.length !== b.length) return false;
++    try {
++      return timingSafeEqual(a, b);
++    } catch {
++      return false;
++    }
++  }
++
++  private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
++    const url = new URL(req.url || '/', 'http://localhost');
++    if (req.method === 'GET' && url.pathname === '/core-dryrun/healthz') {
++      this.json(res, 200, { ok: true, service: 'core-dryrun-snapshot' });
++      return;
++    }
++    if (url.pathname !== '/core-dryrun/snapshot') {
++      this.json(res, 404, { ok: false, error: { code: 'not_found' } });
++      return;
++    }
++    if (req.method !== 'GET') {
++      this.json(res, 405, { ok: false, error: { code: 'method_not_allowed' } });
++      return;
++    }
++    if (!this.authorized(req)) {
++      this.json(res, 401, { ok: false, error: { code: 'unauthorized' } });
++      return;
++    }
++
++    const roomName = url.searchParams.get('room') || '';
++    const playerName = url.searchParams.get('name');
++    const seatParam = url.searchParams.get('seat');
++    if (!roomName) {
++      this.json(res, 400, { ok: false, error: { code: 'room_required' } });
++      return;
++    }
++    if (playerName == null && seatParam == null) {
++      this.json(res, 400, { ok: false, error: { code: 'name_or_seat_required' } });
++      return;
++    }
++
++    const roomManager = this.ctx.get(() => RoomManager);
++    const room = roomManager.findByName(roomName);
++    if (!room) {
++      this.json(res, 404, { ok: false, error: { code: 'room_not_found' } });
++      return;
++    }
++    const players = room.playingPlayers;
++    const client =
++      playerName != null
++        ? players.find((p) => p.name === playerName)
++        : players.find((p) => String(p.pos) === seatParam);
++    if (!client) {
++      this.json(res, 404, { ok: false, error: { code: 'player_not_found' } });
++      return;
++    }
++    const ingameSeat = room.getIngameDuelPos(client);
++    if (ingameSeat !== 0 && ingameSeat !== 1) {
++      this.json(res, 409, { ok: false, error: { code: 'not_a_player' } });
++      return;
++    }
++
++    const pending = room.lastResponseRequestMsg;
++    if (!pending) {
++      this.json(res, 409, { ok: false, error: { code: 'no_pending_decision' } });
++      return;
++    }
++    if (pending.responsePlayer() !== ingameSeat) {
++      this.json(res, 409, {
++        ok: false,
++        error: { code: 'not_your_decision', pending_player: pending.responsePlayer() },
++      });
++      return;
++    }
++    if (!room.ocgcore) {
++      this.json(res, 409, { ok: false, error: { code: 'no_ocgcore' } });
++      return;
++    }
++
++    let snapshot: Uint8Array;
++    try {
++      snapshot = await room.ocgcore.snapshotDuel();
++    } catch (e) {
++      this.logger.warn(
++        { room: room.name, error: (e as Error).message },
++        'snapshotDuel failed',
++      );
++      this.json(res, 500, { ok: false, error: { code: 'snapshot_failed' } });
++      return;
++    }
++
++    // Send the pending response request in the requesting player's view
++    // (masks hidden cards in select_card) - the client already has this view
++    // through its normal game client, so this adds no information leak.
++    const viewed = pending.playerView(ingameSeat as 0 | 1);
++    const payload = viewed.toPayload();
++    const snapshotB64 = Buffer.from(
++      snapshot.buffer,
++      snapshot.byteOffset,
++      snapshot.byteLength,
++    ).toString('base64');
++    const cls = pending.constructor.name;
++    this.json(res, 200, {
++      schema: 'ygo-core-snapshot/1',
++      ok: true,
++      room: room.name,
++      player: client.name,
++      client_pos: client.pos,
++      seat: ingameSeat,
++      pending_player: pending.responsePlayer(),
++      pending_message: cls,
++      prompt: PROMPT_NAMES[cls] || cls,
++      phase: room.phase ?? null,
++      turn_player: room.turnIngamePos,
++      turn: room.turnCount,
++      snapshot_b64: snapshotB64,
++      snapshot_bytes: snapshot.byteLength,
++      snapshot_sha256: createHash('sha256').update(snapshot).digest('hex'),
++      pending_message_b64: Buffer.from(payload).toString('base64'),
++      taken_at: new Date().toISOString(),
++    });
++  }
++}
+diff --git a/src/ocgcore-worker/ocgcore-worker.ts b/src/ocgcore-worker/ocgcore-worker.ts
+index d1835df..acf8dae 100644
+--- a/src/ocgcore-worker/ocgcore-worker.ts
++++ b/src/ocgcore-worker/ocgcore-worker.ts
+@@ -440,6 +440,18 @@ export class OcgcoreWorker {
+     );
+   }
+ 
++  /**
++   * P6 core dry-run snapshot channel. Only safe while the worker is idle (a
++   * response request is pending); the room-side service only calls it then.
++   */
++  @WorkerMethod()
++  async snapshotDuel(): Promise<Uint8Array> {
++    if (!this.duel || this.duel.ended) {
++      throw new Error('Cannot snapshot: ocgcore duel is not running');
++    }
++    return this.duel.snapshot();
++  }
++
+   async *advance(): AsyncGenerator<OcgcoreProcessResultWithEncodeError> {
+     while (true) {
+       const processResult = await this.process();
+@@ -526,4 +538,4 @@ export class OcgcoreWorker {
+     }
+     this.ocgcore.finalize();
+   }
+-}
++}
+\ No newline at end of file

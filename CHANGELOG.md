@@ -1,0 +1,49 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+# Changelog
+
+本仓库的变更记录。仓库处于**高频开发状态**：main 直推、无版本化发布、无稳定性保证；API/DSL 可能随时变化。设计/文档与代码的时间差请先读 README 顶部说明。
+
+## 2027-01-01 — 同步 fork `680d680` 的 dry-run 代码（L2 增量）
+
+### 代码
+
+- `src/dryrun/` 从私有 fork `dsh/duel-snapshot`（`680d680`）同步：新增 `assertions.ts`、`premises.ts`、`resolution.ts`、`process-listeners.ts`、`selfplay.ts`、`endgame.ts`；更新 `dryrun.ts`、`flow-engine.ts`、`offers.ts`、`observation.ts`、`types.ts`、`cards.ts`、`server.ts`、`runtime.ts`、`mechanic-defaults.ts`（共 15 文件）。
+- `select_unselect_card` 现在由现有 `select_card` 步骤一次性映射（严格目标集、`count` 默认 `min`、先取消多余已选再选缺项、`finish`/`cancel`/`count=0` 处理；候选不足中断）；`select_card`/`auto`/`chain` 的 `names` 支持整数 card_id。
+- `dryrun-server.ts` 增加 `CORE_DRYRUN_MAX_CONCURRENT` / `CORE_DRYRUN_MAX_QUEUE` 背压配置。
+- 公开副本清理：移除内部成本计数字段与内部路径注释；`dryrun-assert` 的 fixture 写入目录改为 `YGO_ASSERT_FIXTURE_DIR`（默认 `test-fixtures/`）。
+
+### 测试
+
+- 新增/更新 `dryrun-assert`、`dryrun-premises`、`dryrun-resolution`、`dryrun-static`、`phase-anchor`、`response-plan`、`select-unselect`、`selfplay` 与 `dryrun.spec.ts`；全套 **21 suites / 121 tests 通过**，dryrun 相关 **9 suites / 81 tests**；`node scripts/build-dryrun.js` 成功（需自备 `YGOPRO_DIR`）。
+
+### 文档
+
+- README 顶部加入高频开发/无稳定性保证警告（中英双语）；代码现状、构建/测试、已知限制、出处与“当前公开范围与后续同步”同步到 `680d680`。
+- `DRYRUN.md`、`docs/design-20270101.md` 顶部状态与相关陈述同步；`docs/core-dryrun-contract.md` 仍为 2026-12-27 脱敏摘要（§13+ 待同步）。
+
+## 2027-01-01 — 公开前文档更新（历史；代码随后已同步）
+
+### 文档
+
+- README 重写为中文，顶部显著标注“文档反映 2027-01-01 设计；仓库代码为 2026-12-27 骨架，同步进行中”；补充快照链路、`compile` = 证明、同源、默认决策链、2026-12-31/2027-01-01 推演能力（当前 fork，未同步）与代码同步缺口。
+- 新增 `docs/design-20270101.md`（快照通道/HTTP 契约/推演语义/逐行动结算/乐观未知/assert/默认链/L4 self-play 与残局回归/边界）与 `CHANGELOG.md`。
+- `DRYRUN.md` 与 `docs/core-dryrun-contract.md` 顶部加“2026-12-27 快照文档”说明。
+
+### 许可状态说明更新
+
+- 按维护者 2026-12-27 的裁定，明确本仓库以 **AGPL-3.0-or-later** 发布（此前文档写的“许可未解决、发布阻塞”已过时）；上游 koishipro-core.js 包装层保持 MIT，bundled `libocgcore` WASM 的构建来源/许可不确定性如实保留，按 GPL-2.0-or-later 保守处理；srvpro2 补丁保持 MIT。
+- `THIRD_PARTY_NOTICES.md` 更新为：已决定发布（不再写“发布阻塞”）、列出当前 fork 尚未同步进骨架的新增文件。
+
+### 历史
+
+- 本仓库原有唯一根提交（2026-12-27 抽取，原 `1b4359d`）未包含非公开数据/凭据/内网信息，保留不变；2027-01-01 文档更新为在其上的新提交。
+
+### 代码
+
+- 未变：仍是 2026-12-27 从 fork `eded99f` 抽取的骨架（`src/dryrun/` 9 文件、`dryrun-server.ts`、8 个 dryrun 测试、全套 48 测试）。当前私有 fork 已到 `7bf01f3`（2026-12-31/2027-01-01 增量：22 文件变化，+7014/−148，jest 115 通过），尚未同步进本仓库。
+
+## 2026-12-27 — Phase 0 骨架
+
+- 从 purerosefallen/koishipro-core.js v1.5.5（`ffbc5d4`）的 fork `dsh/duel-snapshot`（`eded99f`）抽取骨架：上游包装层源码/测试 + `src/dryrun/` 快照推演库 9 文件 + `dryrun-server.ts` + `tests/dryrun.spec.ts`（8 测试）+ `DRYRUN.md` + 脱敏英文 `docs/core-dryrun-contract.md` + `Dockerfile.dryrun` + srvpro2 快照通道补丁（MIT）。
+- 许可：根 LICENSE = AGPL-3.0-or-later；保留上游 MIT / GPL-2.0 / srvpro2 MIT 文本与 `THIRD_PARTY_NOTICES.md`（当时把 WASM 许可列为发布阻塞；2026-12-27 稍后维护者裁定按 AGPL 发布）。
+- 验证：dryrun 8/8、全套 48/48（需要 YGOPRO_DIR），构建 sidecar 成功。
