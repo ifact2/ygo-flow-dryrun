@@ -1001,6 +1001,20 @@ export function executeStep(step: FlowStep, prompt: string, params: any, offers:
     if (ao) return { ok: true, choice: [ao.id], detail: 'announce ' + offerName(ao) };
     return { ok: false };
   }
+  if (op === 'chain' && (prompt === 'select_effect_yn' || prompt === 'select_yesno')) {
+    // 2027-01-01 user ruling: `chain <card>` declares "activate this card's
+    // effect"; the engine may push the optional summon trigger as a yes/no
+    // window (params.card names the card) instead of a select_chain offer.
+    // Adapter: answer yes when the window names the chain step's card and a
+    // yes offer exists.  A window for another card is left to flow.auto / the
+    // normal path.  Same rule as ygo_flow/flow.py execute_step.
+    const pc = params && params.card;
+    if (pc && typeof pc === 'object'
+        && (offers || []).some((o) => o && o.id === 'yes')
+        && cardSelectorMatches({ kind: 'chain', card: pc } as any, step, obs)) {
+      return { ok: true, choice: ['yes'], detail: 'chain implies effect_yes (engine yn adapter)' };
+    }
+  }
   const m = matchKindOffer(step, prompt, offers, obs);
   if (!m.offer) return { ok: false };
   const out: StepResult = { ok: true, choice: [m.offer.id], detail: String(m.offer.label || '').slice(0, 120) };

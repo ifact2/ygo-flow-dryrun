@@ -175,6 +175,35 @@ test('phase anchor unit: opp phase matches the phase_enter observation only, and
   expect(r.phase_anchored).toBeUndefined();
 });
 
+test('chain step answers an engine select_effect_yn window for its own card (implicit activation)', () => {
+  // 2027-01-01 user ruling: `chain <card>` declares activation intent; the
+  // engine may present the optional summon trigger as a yes/no window.  The
+  // chain step must answer yes for its own card, and must not answer a yn
+  // window that names another card.
+  const flow = flowOf([{ op: 'chain', card_id: 76072561, follow: [{ op: 'select_card', card_id: 63166095 }] }]);
+  const offers: any[] = [
+    { id: 'yes', kind: 'yes', label: '发动（是）' },
+    { id: 'no', kind: 'no', label: '不发动（否）' },
+  ];
+  const obs: any = { turn: 1, phase: 'Main1', turn_player: 'you', chain: [] };
+  const st = newFlowState(flow);
+  const r: any = tryExecute(st, 'select_effect_yn',
+    { card: { id: 76072561, name: '闪刀姬=零露' } }, offers, obs);
+  expect(r).toMatchObject({ kind: 'step', choice: ['yes'] });
+  expect(st.steps_executed).toBe(1);
+  // explicit chain step wins over an auto select_effect_yn mapping too
+  const st3 = newFlowState({ ...flow, auto: { select_effect_yn: { yes: false } } });
+  const r3: any = tryExecute(st3, 'select_effect_yn',
+    { card: { id: 76072561, name: '闪刀姬=零露' } }, offers, obs);
+  expect(r3).toMatchObject({ kind: 'step', choice: ['yes'] });
+  // no auto fallback: a yn window naming another card is not answered
+  const st2 = newFlowState({ ...flow, auto: {} });
+  const r2: any = tryExecute(st2, 'select_effect_yn',
+    { card: { id: 99999999, name: 'other card' } }, offers, obs);
+  expect(r2.kind).toBe('interrupt');
+  expect(st2.steps_executed).toBe(0);
+});
+
 test('phase anchor real engine: phase Main1 { summon } anchors at our select_idle and completes', async () => {
   jest.setTimeout(180000);
   expect(ourGrab.context.phase).toBe('Main1');
