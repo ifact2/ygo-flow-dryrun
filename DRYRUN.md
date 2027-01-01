@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # ygo-flow-dryrun — entry points and semantics
 
-> **2027-01-01 同步。** 本文件描述本仓库当前入口与语义；代码已同步到私有 fork `680d680`（`src/dryrun/` 15 文件，9 个 dryrun 测试文件 / 81 tests），2027-01-01 设计见 [docs/design-20270101.md](docs/design-20270101.md)。
+> **2027-01-01 同步。** 本文件描述本仓库当前入口与语义；代码已同步到私有 fork `c314713`（`src/dryrun/` 15 文件，9 个 dryrun 测试文件 / 83 tests；全套 21 suites / 123 tests），2027-01-01 设计见 [docs/design-20270101.md](docs/design-20270101.md)。
 
 Snapshot dry-run for `ygo-flow/1`: restore an ocgcore duel snapshot into a
 fresh WASM module and step a flow through the real engine.  This complements
@@ -46,7 +46,16 @@ the cheap static `flow_check` (the separate `ygo-flow` repository).
   engine toggles the strict target set (cancel extra selections, then select
   missing ones), emits `finish` after `min`/the requested `count`, and treats
   `count=0` as a cancel/empty selection. Too few candidates interrupt with
-  `step_no_legal_mapping`.
+  `step_no_legal_mapping`. After the last toggle a completed toggle plan is
+  consumed as `auto_done` before the next `select_chain` window is evaluated, so
+  an explicit `chain`/`chain_pass` (or `auto.select_chain`) step written after
+  the `select_card` answers that chain gate directly; if no flow step can answer
+  the residual `select_unselect_card` prompt, the interrupt is
+  `resolution_incomplete` with an actionable message (add `select_card` inside
+  the action's `effect{}`), not `unsupported_prompt`.
+  `prompt_mismatch` details name the canonical step op first and then the engine
+  prompts it answers (e.g. `select_card` answers both `select_card` and
+  `select_unselect_card` prompts).
 - `assert` checkpoints, `phase` / `opp phase` anchors, `opp` scopes, per-action
   resolution tracking, optimistic unknown classification and the L4 self-play /
   single-turn endgame helpers are included; see the 2027-01-01 design brief.
@@ -67,6 +76,8 @@ the cheap static `flow_check` (the separate `ygo-flow` repository).
   No opponent model beyond one hypothesis, `opp` scope driving and greedy
   stand-ins; no hypothetical hand injection; no `select_sum` / `announce_*` /
   `select_counter`; `select_card` hint_name is unavailable.
+  (`select_unselect_card` is no longer unsupported: it is modeled by the
+  one-shot `select_card` toggle plan and consumed at the chain gate.)
 - Live pending snapshots were exercised in a 2026-12-27 test-bypass integration
   run (five calls, all available and ok); the error-feedback loop and
   hypothesis branches were not triggered live (unit tests only).

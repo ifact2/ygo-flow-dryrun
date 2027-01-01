@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Core dry-run contract: snapshot → local ocgcore restore → step-wise dry run
 
-> **Snapshot note (2027-01-01).** 本文档是 2026-12-27 契约的英文版；本仓库代码此后已同步到 fork `680d680`（包含 §4.1 之后的引擎能力，见 [design-20270101.md](design-20270101.md)），但本文档尚未补入私有主仓契约文档的 §13–§19 及后续字段级追加。字段级契约的权威仍在私有主仓；本文件保留作快照通道/HTTP 传递层的早期契约参考。
+> **Snapshot note (2027-01-01).** 本文档是 2026-12-27 契约的英文版；本仓库代码此后已同步到 fork `c314713`（包含 §4.1 之后的引擎能力，见 [design-20270101.md](design-20270101.md)），但本文档尚未补入私有主仓契约文档的 §13–§19 及后续字段级追加。字段级契约的权威仍在私有主仓；本文件保留作快照通道/HTTP 传递层的早期契约参考。`select_unselect_card` is now modeled by the one-time `select_card` toggle plan (no longer a mechanic default or an unsupported prompt); a completed plan is auto-consumed before the `select_chain` gate, and a missing `select_card` step yields `resolution_incomplete` with an actionable message. `prompt_mismatch` details name the canonical step op first and then the engine prompts it answers.
 
 Status: **experimental (2026-12-27 snapshot)**.  The library, sidecar and the
 srvpro2 snapshot-channel patch exist and were exercised on replay snapshots in
@@ -398,6 +398,7 @@ Boundaries (v1):
   sub-decisions use the passive default.
 - Hypothetical hand cards cannot be injected.
 - `select_sum`, `announce_*`, `select_counter`, etc. → `unsupported_prompt`.
+- `select_unselect_card` is no longer unmodeled: it is answered by the existing one-shot `select_card` toggle plan (and a completed plan is auto-consumed before the `select_chain` gate).
 - A snapshot is only meaningful at "our pending response"; otherwise 409.
 - The pending-message path supports ResponseBase (select_* etc.), not MSG_RETRY.
 - Even when `ok=true`, this is a bounded single-line dry run, not a proof about

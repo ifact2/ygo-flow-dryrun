@@ -3,6 +3,21 @@
 
 本仓库的变更记录。仓库处于**高频开发状态**：main 直推、无版本化发布、无稳定性保证；API/DSL 可能随时变化。设计/文档与代码的时间差请先读 README 顶部说明。
 
+## 2027-01-01 — 同步 fork `c314713`（prompt_mismatch 文案与 unselect chain gate）
+
+### 代码
+
+- `src/dryrun/flow-engine.ts`（fork `b5fc858`）：`prompt_mismatch` 的 detail 改为先列出规范步骤 op，再注明它回答的引擎 prompt（`select_card` 回答 `select_card`/`select_unselect_card`），不再把内部 prompt 别名当成可写的下一步列表。
+- `src/dryrun/dryrun.ts`（fork `c314713`）：`select_unselect_card` 的最后一次 toggle 后若引擎直接给出 `select_chain`，chain gate 先用 `auto_done` 消费已完成的 unselect plan，再评估 flow 的显式 `chain`/`chain_pass`（或 `auto.select_chain`）；动作记录/`markStep` 使用 plan 消费后的实际步骤。flow 无法回答残留的 `select_unselect_card` 时改为 `resolution_incomplete`（提示在当前动作的 `effect{}` 内补 `select_card [目标卡...] count=N`），不再报 `unsupported_prompt`/“not modeled”。
+
+### 测试
+
+- `tests/select-unselect.spec.ts` 新增 2 个用例（完成的 plan 在显式 `chain_pass` / 显式 `chain` 前自动消费）。全套 **21 suites / 123 tests 通过**；dryrun 相关 **9 suites / 83 tests**；`node scripts/build-dryrun.js` 成功（需自备 `YGOPRO_DIR`）。
+
+### 文档
+
+- README、`DRYRUN.md`、`docs/design-20270101.md`、`docs/core-dryrun-contract.md` 同步到 fork `c314713`：补充 `select_unselect_card` 合并回答与 chain gate 自动消费说明，更新 `prompt_mismatch` 文案口径、移除过时的 `gift_block` 同源描述，更新测试数与 fork 提交链。`docs/core-dryrun-contract.md` 仍为 2026-12-27 脱敏摘要（§13+ 待同步）。
+
 ## 2027-01-01 — 同步 fork `680d680` 的 dry-run 代码（L2 增量）
 
 ### 代码
