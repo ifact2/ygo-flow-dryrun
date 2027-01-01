@@ -1082,6 +1082,17 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
               // policy/mechanic pass below, so "written layers are played,
               // unwritten layers auto-pass" holds in dryrun and runtime alike.
               gate = true;
+            } else if ((flowState as any).unselect_plan) {
+              // 2027-01-01 r12 follow-up: after the last select_unselect_card
+              // toggle the engine can jump straight to select_chain while the
+              // select_card step is still on the stack (the completed toggle
+              // plan is consumed via auto_done at a non-select_unselect prompt).
+              // Let the trial below consume the plan and evaluate the following
+              // explicit chain/chain_pass (or auto.select_chain) BEFORE the
+              // mechanic pass.  If the post-plan step does not answer this
+              // window the trial returns interrupt and gate falls through to
+              // the policy / mechanic levels unchanged.
+              gate = true;
             } else if (_nxt && stepTargetsPrompt(_nxt as any, 'select_chain')) {
               const r0: any = executeStep(_nxt as any, 'select_chain', chainParams, chainOffers, obs);
               gate = !!(r0 && r0.ok);
@@ -1107,8 +1118,13 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
                     // The trial state is a JSON copy: metaOf/markStep/stepProduct
                     // are keyed by the ORIGINAL step object (indexInfo/_steps),
                     // so locate metadata from the pre-copy peek (_nxt), not fr.step.
-                    const m = metaOf(indexInfo, _nxt as any);
-                    const _op = _nxt ? String((_nxt as any).op || '') : '';
+                    // 2027-01-01 r12 follow-up: when a completed select_unselect
+                    // plan was auto-consumed first, fr.step is the chain step
+                    // AFTER the select_card step; bookkeeping must use that
+                    // step, not the pre-plan peek (_nxt = select_card).
+                    const _execStep: any = ((fr as any).step || _nxt) as any;
+                    const m = metaOf(indexInfo, _execStep);
+                    const _op = _execStep ? String((_execStep as any).op || '') : '';
                     if (_op && (isResolutionActionStep(_op)
                         || (_op === 'chain' && !!(fr as any).phase_anchored))) {
                       const _rec = {
@@ -1118,8 +1134,9 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
                       };
                       actionRecords.push(_rec); openActions.push(_rec);
                     }
-                    lastStepMeta = m ? { step: m.step, path: m.path, op: _op, product: stepProduct(_nxt as any) } : null;
-                    if (_nxt) markStep(_nxt as any, 'executed');
+                    lastStepMeta = m ? { step: m.step, path: m.path, op: _op, product: stepProduct(_execStep) } : null;
+                    if (_execStep) markStep(_execStep, 'executed');
+                    if (_nxt && _execStep !== _nxt) markStep(_nxt as any, 'executed');
                     ourSteps += 1; stats.steps_executed = ourSteps;
                     chainVia = 'flow';
                     pushTrace({ event: 'step', step: m ? m.step : null, path: m ? m.path : null,
@@ -1437,6 +1454,26 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
           if (mout.kind === 'stuck') { finishWith('engine_limit', { code: 'engine_stuck', reason: 'engine_stuck', message: 'engine did not settle after mechanic default response', step: null }); break; }
           pending = mout.pending;
           continue;
+        }
+        if (prompt === 'select_unselect_card') {
+          // 2027-01-01 r12 follow-up (sky-12 x2): select_unselect_card is NOT
+          // unmodeled anymore - one select_card step answers it via the toggle
+          // plan.  This branch only happens when the next flow step is not a
+          // select_card or the plan could not finish; report the real problem
+          // (the in-flight action is not fully covered) with an actionable fix
+          // instead of the stale 'not modeled by ygo-flow/1' text.
+          const _lastOpen: any = openActions.length ? openActions[openActions.length - 1] : null;
+          const _uStep = _lastOpen ? _lastOpen.step : (lastStepMeta ? lastStepMeta.step : null);
+          const _uPath = _lastOpen ? _lastOpen.path : (lastStepMeta ? lastStepMeta.path : null);
+          finishWith('flow_interrupted', {
+            step: _uStep, path: _uPath || null, code: 'resolution_incomplete', reason: 'resolution_incomplete',
+            op: _lastOpen ? _lastOpen.op : undefined,
+            message: '真实引擎停在 select_unselect_card 结算提示，当前动作尚未结算完成：flow 下一步不是可回答它的 select_card 步骤。'
+              + '请在当前动作的 effect{} 内补 select_card [目标卡...] count=N 步骤（合并回答，不新增 op；'
+              + '运行时自动逐个 toggle（u:/us:）并在满足 min/max 后 finish）。',
+            prompt,
+          });
+          break;
         }
         finishWith('flow_interrupted', {
           step: null, path: null, code: 'unsupported_prompt', reason: 'unsupported_prompt',

@@ -1459,9 +1459,16 @@ export function tryExecute(state: FlowState, prompt: string, params: any, offers
           + '; strict order: earlier prompts must be covered by a prior block/auto/policy, else replan',
       };
     }
+    // 2027-01-01 wording fix (parity with Python flow.py): list the canonical
+    // step op first and make clear the parenthesised names are ENGINE PROMPTS
+    // the step answers (select_card answers both select_card and
+    // select_unselect_card prompts; select_unselect_card is not a writable op).
+    const _answers = OP_PROMPTS[step.op] || [];
     return {
       kind: 'interrupt', reason: 'prompt_mismatch', step,
-      detail: 'next step is for ' + (OP_PROMPTS[step.op] || []).join(',') + ', current prompt is ' + prompt,
+      detail: _answers.length
+        ? ('next step is ' + step.op + ' (answers ' + _answers.join('/') + ' prompts), current prompt is ' + prompt)
+        : ('next step is ' + step.op + ' (answers no engine prompt), current prompt is ' + prompt),
     };
   }
   return { kind: 'interrupt', reason: 'too_many_optional_skips', step: peek(state, obs, _hooks), detail: 'optional skip limit exceeded' };

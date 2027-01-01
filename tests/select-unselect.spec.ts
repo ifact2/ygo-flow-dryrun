@@ -61,6 +61,35 @@ describe('select_card names ints + select_unselect_card one-shot mapping', () =>
     expect(st.stack.length).toBe(0);
   });
 
+  test('r12 follow-up: completed plan auto-consumes before explicit chain_pass at select_chain', () => {
+    const st = state([{ op: 'select_card', names: [87746184], count: 1 }, { op: 'chain_pass' }]);
+    const r = tryExecute(st, 'select_unselect_card', UNSELECT_PARAMS, unselectOffers(), OBS);
+    expect(r.kind).toBe('step');
+    expect((st as any).unselect_plan).toBeTruthy();
+    const chain = [{ id: 'chain:0', kind: 'chain', label: '连锁 1', card: { id: 9726840, name: '闪刀起动-连刀' } },
+      { id: 'no', kind: 'no', label: '不连锁' }] as any;
+    const r2 = tryExecute(st, 'select_chain', { any_forced: false }, chain, OBS);
+    expect(r2.kind).toBe('step');
+    expect((r2 as any).choice).toEqual(['no']);
+    expect((st as any).unselect_plan).toBeFalsy();
+    expect(st.steps_executed).toBe(2);
+    expect(st.stack[0].i).toBe(2);
+  });
+
+  test('r12 follow-up: completed plan auto-consumes before an explicit chain card step', () => {
+    const st = state([{ op: 'select_card', names: [87746184], count: 1 },
+      { op: 'chain', card: '闪刀起动-连刀' }]);
+    const r = tryExecute(st, 'select_unselect_card', UNSELECT_PARAMS, unselectOffers(), OBS);
+    expect(r.kind).toBe('step');
+    expect((st as any).unselect_plan).toBeTruthy();
+    const chain = [{ id: 'chain:0', kind: 'chain', label: '连锁 1', card: { id: 9726840, name: '闪刀起动-连刀' } },
+      { id: 'no', kind: 'no', label: '不连锁' }] as any;
+    const r2 = tryExecute(st, 'select_chain', { any_forced: false }, chain, OBS);
+    expect(r2.kind).toBe('step');
+    expect((r2 as any).choice).toEqual(['chain:0']);
+    expect((st as any).unselect_plan).toBeFalsy();
+  });
+
   test('multi-select toggles then finish (one flow step)', () => {
     const st = state([{ op: 'select_card', names: [87746184, 14558127], count: 2 }]);
     const o1 = [offer('u:0', 87746184, '闪刀姬-阿泽莉娅'), offer('u:1', 14558127, '灰流丽'),
