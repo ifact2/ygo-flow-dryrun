@@ -52,6 +52,20 @@ export const PHASE_SURFACES: Record<string, string[]> = {
   Main2: ['select_idle'],
   End: ['select_chain'],
 };
+// 2027-01-01 instant phase semantics (mirrors flow.py): phase is a time-point
+// declaration, not a container; pre_steps (text braces) run BEFORE the
+// transition, plain sibling steps after the declaration run in that phase.
+export const PHASE_RANK: Record<string, number> = {
+  Draw: 0, Standby: 1, Main1: 2, Battle: 3, Main2: 4, End: 5,
+};
+export const PHASE_TRANSITION_OP: Record<string, string> = {
+  Battle: 'battle', Main2: 'mp2', End: 'end',
+};
+export const PHASE_TRANSITION_PROMPTS: Record<string, string[]> = {
+  Battle: ['select_idle'],
+  Main2: ['select_battle'],
+  End: ['select_idle', 'select_battle'],
+};
 
 export function phaseAnchorOfObs(phase: unknown): string | null {
   const p = String(phase || '');
@@ -66,7 +80,7 @@ export const OP_PROMPTS: Record<string, string[]> = {
   summon: ['select_idle'], spsummon: ['select_idle'],
   set_monster: ['select_idle'], set_spell: ['select_idle'],
   reposition: ['select_idle'], battle: ['select_idle'],
-  end: ['select_idle'], activate: ['select_idle', 'select_battle', 'select_chain'],
+  end: ['select_idle', 'select_battle'], activate: ['select_idle', 'select_battle', 'select_chain'],
   attack: ['select_battle'], mp2: ['select_battle'],
   end_battle: ['select_battle'],
   // 2027-01-01: one select_card step answers select_unselect_card via a
@@ -94,6 +108,14 @@ export interface FlowFrame {
   /** 2027-01-01 phase-anchor frame: logical phase name + owner. */
   phase?: string;
   owner?: 'you' | 'opponent';
+  /** 2027-01-01 instant phase frame bookkeeping. */
+  pre?: boolean;
+  step?: FlowStep;
+  confirmed?: boolean;
+  transitioned?: boolean;
+  detail?: string;
+  pre_missed?: boolean;
+  phase_anchor?: { phase?: string; owner?: 'you' | 'opponent' };
 }
 
 export interface FlowState {
@@ -110,10 +132,34 @@ export interface FlowState {
   unselect_plan?: UnselectPlan;
 }
 
+/** 2027-01-01 phase End / end split sugar: a bare `end` (no preceding explicit
+ *  `phase End` in the same top-level sequence) expands to [phase End, end].
+ *  Mirrors flow.py::expand_end_sugar (the Python compiler applies it before
+ *  dryrun; direct L2 callers get the same sugar here).  Never mutates doc. */
+export function expandEndSugarSteps(steps: FlowStep[]): FlowStep[] {
+  const out: FlowStep[] = [];
+  let ctx: string | null = null;
+  for (const st of (steps || [])) {
+    if (st && st.op === 'phase' && String((st as any).owner || 'you') === 'you') {
+      ctx = String((st as any).phase || '');
+      out.push(st);
+    } else if (st && st.op === 'end') {
+      if (ctx !== 'End') {
+        out.push({ op: 'phase', phase: 'End' } as FlowStep);
+        ctx = 'End';
+      }
+      out.push(st);
+    } else {
+      out.push(st);
+    }
+  }
+  return out;
+}
+
 export function newFlowState(doc: FlowDoc): FlowState {
   return {
-    stack: [{ k: 'seq', steps: (doc.steps || []).slice(), i: 0 }],
-    auto: doc.auto || {},
+    stack: [{ k: 'seq', steps: expandEndSugarSteps((doc.steps || []).slice()), i: 0 }],
+    auto: {},
     when: doc.when || {},
     require: doc.require || {},
     steps_executed: 0,
@@ -1056,6 +1102,37 @@ function executeAutoSelectCard(spec: any, params: any, offers: Offer[]) {
   return { ok: true, choice: chosen.slice(0, n).map((o) => o.id), detail: 'auto select_card names=' + names.slice(0, 3).join(',') };
 }
 
+/** 2027-01-01 flow.auto removed: unconditional mechanic defaults (mirrors
+ *  flow.py::mechanic_auto): select_card count=min / option 0 / position
+ *  face_up_attack / yn default yes. */
+export function mechanicAuto(prompt: string, params: any, offers: Offer[], obs?: DryrunObs): (StepResult & { auto?: string }) | null {
+  if (prompt === 'select_card') {
+    const r: any = executeAutoSelectCard({}, params, offers);
+    if (r) { r.auto = 'mechanic_select_card'; return r; }
+    return null;
+  }
+  if (prompt === 'select_option') {
+    const opts = (offers || []).filter((o: any) => o && String(o.kind || '') === 'option');
+    if (opts.length) return { ok: true, choice: [String(opts[0].id)], auto: 'mechanic_select_option', detail: 'mechanic option 0' };
+    return null;
+  }
+  if (prompt === 'select_position') {
+    for (const o of (offers || []) as any[]) {
+      if (o && String(o.kind || '') === 'position' && String(o.label || '').includes('face_up_attack')) {
+        return { ok: true, choice: [String(o.id)], auto: 'mechanic_select_position' };
+      }
+    }
+    return null;
+  }
+  if (prompt === 'select_effect_yn' || prompt === 'select_yesno') {
+    if ((offers || []).some((o: any) => o && String(o.id) === 'yes')) {
+      return { ok: true, choice: ['yes'], auto: 'mechanic_yes' };
+    }
+    return null;
+  }
+  return null;
+}
+
 export function executeAuto(auto: any, prompt: string, params: any, offers: Offer[], obs?: DryrunObs): (StepResult & { auto?: string }) | null {
   auto = auto || {};
   params = params || {};
@@ -1160,6 +1237,7 @@ export type TryResult =
       /** 2027-01-01: direct step of a phase-anchor block (anchored card chain). */
       phase_anchored?: boolean }
   | { kind: 'auto'; choice: string[]; detail: string; auto?: string }
+  | { kind: 'wait'; reason: string; step: FlowStep | null; detail: string }
   | { kind: 'interrupt'; reason: string; step: FlowStep | null; detail: string;
       assert?: AssertEvaluation };
 
@@ -1180,11 +1258,20 @@ export interface TryHooks {
   onPhaseAnchor?: (step: FlowStep, obs: DryrunObs, prompt?: string | null) => void;
 }
 
-/** Innermost phase-anchor frame when the NEXT step is a direct member of it. */
+/** Active phase-anchor context for the next step (2027-01-01 instant).
+ *  A phase frame while its pre-transition chain / transition is in progress,
+ *  or the phase/end declaration anchored on the enclosing top-level sequence
+ *  for the PLAIN SIBLING steps that follow it. */
 export function currentPhaseAnchor(state: FlowState): FlowFrame | null {
   const st = state.stack || [];
   const f = st.length ? st[st.length - 1] : null;
-  return f && f.k === 'phase' ? f : null;
+  if (!f) return null;
+  if (f.k === 'phase') return f;
+  if (f.k === 'seq' && f.phase_anchor) {
+    return { k: 'phase', steps: [], i: 0, phase: f.phase_anchor.phase,
+      owner: f.phase_anchor.owner || 'you' };
+  }
+  return null;
 }
 
 /** Top phase frame when its owner/phase still matches this observation. */
@@ -1197,29 +1284,84 @@ export function phaseAnchorActiveFor(state: FlowState, obs: DryrunObs): FlowFram
   return f;
 }
 
-/** 2027-01-01 phase-anchor entry rule (mirrors flow.py::_phase_anchor_match).
- *  own: turn_player you + obs.phase maps to the name + current prompt is the
- *  phase surface; opp: the opponent just entered the phase (previousObs was
- *  not already that opponent phase, or no previous obs is known). */
-export function phaseAnchorMatches(step: FlowStep, obs: DryrunObs, prompt?: string | null,
-                                   previousObs?: DryrunObs | null): boolean {
+/** 2027-01-01 instant phase confirmation rule (mirrors flow.py):
+ *  own: our turn + obs.phase maps to the name (no prompt-surface requirement);
+ *  opp: opponent's turn + obs.phase maps to the name.  Waiting for an
+ *  automatic transition or a transition offer is handled by phaseStepStatus. */
+export function phaseAnchorMatches(step: FlowStep, obs: DryrunObs, _prompt?: string | null,
+                                   _previousObs?: DryrunObs | null): boolean {
   const name = String((step as any)?.phase || '');
   if (!name) return false;
   const owner = String((step as any)?.owner || 'you');
   const o: any = obs || {};
+  const want = owner === 'opponent' ? 'opponent' : 'you';
+  if (String(o.turn_player || '') !== want) return false;
+  return phaseAnchorOfObs(o.phase) === name;
+}
+
+export type PhaseStepStatus = {
+  status: 'confirm' | 'transition' | 'wait' | 'error';
+  reason: string;
+  detail: string;
+  transitionOp: string | null;
+};
+
+/** Instant phase declaration status at the current decision (flow.py parity). */
+export function phaseStepStatus(step: FlowStep, obs: DryrunObs, prompt?: string | null): PhaseStepStatus {
+  const name = String((step as any)?.phase || '');
+  const owner = String((step as any)?.owner || 'you');
+  const o: any = obs || {};
+  const tp = String(o.turn_player || '');
+  const cur = phaseAnchorOfObs(o.phase);
+  const raw = o.phase;
   if (owner === 'opponent') {
-    if (String(o.turn_player || '') !== 'opponent') return false;
-    if (phaseAnchorOfObs(o.phase) !== name) return false;
-    const p: any = previousObs || null;
-    if (p && String(p.turn_player || '') === 'opponent'
-        && phaseAnchorOfObs(p.phase) === name) return false;
-    return true;
+    if (tp !== 'opponent') {
+      return { status: 'error', reason: 'phase_owner_mismatch',
+        detail: 'opp phase ' + name + ' needs the opponent turn (turn_player=' + (tp || '?') + ', obs.phase=' + raw + ')',
+        transitionOp: null };
+    }
+    if (cur === name) return { status: 'confirm', reason: '', detail: 'opponent entered ' + name + ' (obs.phase=' + raw + ')', transitionOp: null };
+    if (cur !== null && (PHASE_RANK[cur] ?? -1) > (PHASE_RANK[name] ?? -1)) {
+      return { status: 'error', reason: 'phase_already_passed',
+        detail: 'opponent phase ' + name + ' already passed (current ' + cur + ')', transitionOp: null };
+    }
+    return { status: 'wait', reason: 'phase_not_reached',
+      detail: 'waiting for the opponent to enter ' + name + ' (obs.phase=' + raw + ', prompt=' + prompt + ')', transitionOp: null };
   }
-  if (String(o.turn_player || '') !== 'you') return false;
-  if (phaseAnchorOfObs(o.phase) !== name) return false;
-  if (prompt !== undefined && prompt !== null
-      && !(PHASE_SURFACES[name] || []).includes(String(prompt))) return false;
-  return true;
+  if (tp !== 'you') {
+    return { status: 'error', reason: 'phase_not_own_turn',
+      detail: 'phase ' + name + ' can only be confirmed / entered on our turn (turn_player=' + (tp || '?') + ', obs.phase=' + raw + ')',
+      transitionOp: null };
+  }
+  if (cur === name) return { status: 'confirm', reason: '', detail: 'phase ' + name + ' (obs.phase=' + raw + ')', transitionOp: null };
+  if (cur === null) return { status: 'wait', reason: 'phase_not_reached', detail: 'waiting for engine phase ' + name + ' (obs.phase=' + raw + ')', transitionOp: null };
+  if ((PHASE_RANK[cur] ?? -1) > (PHASE_RANK[name] ?? -1)) {
+    return { status: 'error', reason: 'phase_already_passed',
+      detail: 'target phase ' + name + ' already passed (current ' + cur + ', prompt=' + prompt + ')', transitionOp: null };
+  }
+  if (name === 'Draw' || name === 'Standby' || name === 'Main1') {
+    return { status: 'wait', reason: 'phase_not_reached',
+      detail: 'waiting for the engine to enter ' + name + ' (current ' + cur + ', prompt=' + prompt + ')', transitionOp: null };
+  }
+  if (name === 'Main2' && cur !== 'Battle') {
+    return { status: 'error', reason: 'phase_transition_unavailable',
+      detail: 'cannot enter Main2 directly from ' + cur + ' (write battle and reach select_battle, then phase Main2 plays the mp2 offer; or end)',
+      transitionOp: null };
+  }
+  if ((name === 'Battle' || name === 'End') && (cur === 'Draw' || cur === 'Standby')) {
+    return { status: 'wait', reason: 'phase_not_reached',
+      detail: 'waiting for the engine to pass Main1 and enter ' + name + ' (current ' + cur + ', prompt=' + prompt + ')',
+      transitionOp: null };
+  }
+  const _op = PHASE_TRANSITION_OP[name] || null;
+  if ((PHASE_TRANSITION_PROMPTS[name] || []).includes(String(prompt || ''))) {
+    return { status: 'transition', reason: '',
+      detail: 'phase ' + name + ' transition via ' + _op + ' offer (current ' + cur + ', prompt=' + prompt + ')',
+      transitionOp: _op };
+  }
+  return { status: 'wait', reason: 'phase_not_reached',
+    detail: 'waiting for the ' + name + ' transition prompt (current ' + cur + ', prompt=' + prompt + ')',
+    transitionOp: _op };
 }
 
 export function peek(state: FlowState, obs: DryrunObs, hooks?: TryHooks): FlowStep | null {
@@ -1228,6 +1370,53 @@ export function peek(state: FlowState, obs: DryrunObs, hooks?: TryHooks): FlowSt
   while (st.length && limit < 5000) {
     limit++;
     const f = st[st.length - 1];
+    if (f.k === 'phase') {
+      if (f.pre) {
+        if ((f.i || 0) >= ((f.steps || []).length)) f.pre = false;
+      }
+      if (!f.pre) {
+        if (f.confirmed) {
+          st.pop();
+          const _parent: any = st.length ? st[st.length - 1] : null;
+          if (_parent && _parent.k === 'seq') {
+            _parent.phase_anchor = { phase: f.phase, owner: f.owner || 'you' };
+          }
+          try { hooks?.onPhaseAnchor?.(f.step as any, obs, hooks?.prompt ?? null); } catch { /* ignore */ }
+          continue;
+        }
+        const _pstep: any = f.step || ({ op: 'phase', phase: f.phase } as FlowStep);
+        if (f.transitioned) {
+          // Transition offer already played: wait for the engine to confirm the
+          // phase (obs.phase); never play the transition again and never run the
+          // following siblings early.
+          const _pstT = phaseStepStatus(_pstep, obs, hooks?.prompt);
+          if (_pstT.status === 'confirm') {
+            st.pop();
+            const _parentT: any = st.length ? st[st.length - 1] : null;
+            if (_parentT && _parentT.k === 'seq') {
+              _parentT.phase_anchor = { phase: f.phase, owner: f.owner || 'you' };
+            }
+            try { hooks?.onPhaseAnchor?.(_pstep, obs, hooks?.prompt ?? null); } catch { /* ignore */ }
+            continue;
+          }
+          return _pstep;
+        }
+        const _pst = phaseStepStatus(_pstep, obs, hooks?.prompt);
+        f.detail = _pst.detail;
+        if (_pst.status === 'confirm') {
+          st.pop();
+          const _parent: any = st.length ? st[st.length - 1] : null;
+          if (_parent && _parent.k === 'seq') {
+            _parent.phase_anchor = { phase: f.phase, owner: f.owner || 'you' };
+          }
+          try { hooks?.onPhaseAnchor?.(_pstep, obs, hooks?.prompt ?? null); } catch { /* ignore */ }
+          continue;
+        }
+        // transition / wait / error: return the original phase step; tryExecute
+        // recomputes the status (no marker mutation, step identity is kept).
+        return _pstep;
+      }
+    }
     if (f.k === 'loop') {
       if ((f.i || 0) === 0 && !f.cond_checked) {
         if (f.when) {
@@ -1250,12 +1439,28 @@ export function peek(state: FlowState, obs: DryrunObs, hooks?: TryHooks): FlowSt
     const step = (f.steps || [])[f.i];
     const op = step?.op;
     if (op === 'phase') {
-      if (!phaseAnchorMatches(step, obs, hooks?.prompt, hooks?.previousObs)) return step;
+      // 2027-01-01 instant phase declaration: open a phase frame that runs the
+      // pre-transition chain (pre_steps) first, then confirms the phase.
+      const _pre: FlowStep[] = Array.isArray((step as any).pre_steps)
+        ? ((step as any).pre_steps as FlowStep[]) : [];
+      let _missed = false;
+      if (_pre.length) {
+        const _nm = String((step as any).phase || '');
+        const _ow = String((step as any).owner || 'you');
+        const _cur = phaseAnchorOfObs((obs as any)?.phase);
+        const _tp = String((obs as any)?.turn_player || '');
+        if (_ow === 'opponent') {
+          _missed = !!(_cur === _nm || (_cur && (PHASE_RANK[_cur] ?? -1) > (PHASE_RANK[_nm] ?? -1)));
+        } else {
+          _missed = !!(_tp !== 'you' || (_cur && (PHASE_RANK[_cur] ?? -1) >= (PHASE_RANK[_nm] ?? -1)));
+        }
+      }
       f.i++;
-      st.push({ k: 'phase', steps: ((step as any).steps || []) as FlowStep[], i: 0,
+      st.push({ k: 'phase', steps: _pre, i: 0,
+                pre: _pre.length > 0, step: step as any, confirmed: false,
+                pre_missed: _missed,
                 phase: String((step as any).phase || ''),
                 owner: String((step as any).owner || 'you') === 'opponent' ? 'opponent' : 'you' });
-      try { hooks?.onPhaseAnchor?.(step, obs, hooks?.prompt ?? null); } catch { /* ignore */ }
       continue;
     }
     if (op === 'if') {
@@ -1331,6 +1536,13 @@ export function skipCurrentScope(state: FlowState): boolean {
 
 function completeFlowStep(state: FlowState, step: FlowStep, res: any, directPhase: boolean): TryResult {
   advance(state);
+  // 2027-01-01 instant phase: completing the transition step (the phase step
+  // itself, after it played battle/mp2/end) confirms the open phase frame; the
+  // next peek pops it and anchors its plain siblings.
+  try {
+    const _top: any = state.stack.length ? state.stack[state.stack.length - 1] : null;
+    if (_top && _top.k === 'phase' && step.op === 'phase') _top.transitioned = true;
+  } catch { /* ignore */ }
   // 0.7.13 multi-prompt bundle: follow-up prompts are answered by follow steps.
   if (Array.isArray((step as any).follow) && (step as any).follow.length) {
     state.stack.push({ k: 'seq', steps: (step as any).follow as FlowStep[], i: 0 });
@@ -1351,8 +1563,80 @@ export function tryExecute(state: FlowState, prompt: string, params: any, offers
   while (skipped <= MAX_STEPS) {
     const step = peek(state, obs, _hooks);
     if (step === null) return { kind: 'done' };
-    const _directPhase = !!(state.stack && state.stack.length
-      && state.stack[state.stack.length - 1].k === 'phase');
+    const _directPhase = !!currentPhaseAnchor(state);
+    const _top: any = state.stack.length ? state.stack[state.stack.length - 1] : null;
+    if (_top && _top.k === 'phase' && _top.pre && _top.pre_missed) {
+      return { kind: 'interrupt', reason: 'phase_pre_window_missed', step,
+        detail: 'phase/end pre_steps (text braces) run BEFORE the transition; the engine is already in the declared phase or past it / not the right turn, so the pre-transition window is gone. Put in-phase actions after the declaration as plain sibling steps.' };
+    }
+    if (step.op === 'phase' && _top && _top.k === 'phase' && !_top.pre && !_top.confirmed) {
+      const _pst = phaseStepStatus(step, obs, prompt);
+      if (!_top.transitioned && _pst.status === 'transition' && _pst.transitionOp) {
+        const _tstep: any = { ...(step as any), op: _pst.transitionOp };
+        const _tres = executeStep(_tstep, prompt, params, offers, obs);
+        if (_tres.ok) {
+          const _det = 'phase ' + String((step as any).phase || '?') + ' transition (' + (_tres.detail || _pst.transitionOp) + ')';
+          const _out: any = completeFlowStep(state, step, { ..._tres, detail: _det }, _directPhase);
+          if (String((step as any).phase || '') === 'End') {
+            // 2027-01-01 phase End / end split: after playing the End transition
+            // offer, a following plain `end` sibling (no End-phase actions in
+            // between) is the same "end the turn now" declaration; consume it
+            // immediately so the flow completes and the End-phase chain windows
+            // are mechanically passed.
+            try {
+              const _stk = state.stack;
+              const _par: any = _stk.length >= 2 ? _stk[_stk.length - 2] : null;
+              if (_par && _par.k === 'seq') {
+                const _i = _par.i || 0;
+                const _nx: any = (_par.steps || [])[_i];
+                if (_nx && _nx.op === 'end') {
+                  _par.i = _i + 1;
+                  (state as any)._end_declared = true;
+                  (state as any)._end_consumed_step = _nx;
+                  // 2027-01-01: the trailing end declares "end the turn now".
+                  // Close the End phase frame here: the engine can move from the
+                  // End-phase chain windows straight to the opponent's turn with
+                  // no own End-phase prompt, and a frame still waiting for
+                  // obs.phase == End would block following siblings (e.g. an
+                  // opponent scope) forever.
+                  try {
+                    const _phTop = state.stack[state.stack.length - 1];
+                    if (_phTop && _phTop.k === 'phase' && String((_phTop as any).phase || '') === 'End') {
+                      state.stack.pop();
+                      const _phPar: any = state.stack.length ? state.stack[state.stack.length - 1] : null;
+                      if (_phPar && _phPar.k === 'seq') {
+                        _phPar.phase_anchor = { phase: 'End', owner: 'you' };
+                      }
+                    }
+                  } catch { /* ignore */ }
+                }
+              }
+            } catch { /* ignore */ }
+          }
+          return _out;
+        }
+        return { kind: 'interrupt', reason: 'phase_transition_unavailable', step,
+          detail: 'phase ' + String((step as any).phase || '?') + ' needs the ' + _pst.transitionOp + ' offer at the current prompt (' + prompt + '), but no legal offer maps it' };
+      }
+      if (_pst.status === 'wait') {
+      }
+      if (_pst.status === 'error') {
+        return { kind: 'interrupt', reason: _pst.reason || 'phase_transition_unavailable', step, detail: _pst.detail };
+      }
+      // status confirm: fall through (peek normally pops it already)
+    }
+    if (step.op === 'end') {
+      const _tp = String((obs as any)?.turn_player || '');
+      const _lc = phaseAnchorOfObs((obs as any)?.phase);
+      if (_tp !== 'you' || _lc !== 'End') {
+        return { kind: 'interrupt', reason: 'end_not_in_end_phase', step,
+          detail: 'end = the turn really ends (to the opponent turn); it is only legal in our End Phase after phase End. Current turn_player=' + (_tp || '?') + ' obs.phase=' + String((obs as any)?.phase || '?') + '. Write phase End to enter the End Phase (a bare end with no phase End is sugar-expanded by the compiler).' };
+      }
+      advance(state);
+      try { (state as any)._end_declared = true; } catch { /* ignore */ }
+      skipped++;
+      continue;
+    }
     if (step.op === 'opponent') {
       // Dry-run drives the opponent in main loop; reaching this in our own
       // prompt means the expected opponent action did not happen.
@@ -1447,7 +1731,7 @@ export function tryExecute(state: FlowState, prompt: string, params: any, offers
       return { kind: 'interrupt', reason: 'step_no_legal_mapping', step, detail: 'no legal offer maps to this step' };
     }
     if (AUTO_PROMPTS.includes(prompt)) {
-      const ar = executeAuto(state.auto, prompt, params, offers, obs);
+      const ar = mechanicAuto(prompt, params, offers, obs);
       if (ar && ar.ok) {
         state.auto_executed = (state.auto_executed || 0) + 1;
         return { kind: 'auto', choice: ar.choice || [], detail: ar.detail || '', auto: ar.auto };
@@ -1456,7 +1740,7 @@ export function tryExecute(state: FlowState, prompt: string, params: any, offers
     // 2026-12-31 forced single-offer auto: a unique option / a yes-no prompt
     // without a 'no' offer needs no written step.  An explicit flow.auto mapping
     // stays an assertion (a failed auto is not replaced).
-    if (FORCED_SINGLE_PROMPTS.includes(prompt) && !autoDeclared(state.auto, prompt)) {
+    if (FORCED_SINGLE_PROMPTS.includes(prompt)) {
       const fc = forcedSingleChoice(prompt, offers);
       if (fc) {
         state.auto_executed = (state.auto_executed || 0) + 1;
@@ -1464,14 +1748,12 @@ export function tryExecute(state: FlowState, prompt: string, params: any, offers
       }
     }
     if (step.op === 'phase') {
-      return {
-        kind: 'interrupt', reason: 'phase_anchor_not_matched', step,
-        detail: 'phase anchor not matched: phase=' + String((step as any).phase || '?')
-          + ' owner=' + String((step as any).owner || 'you')
-          + '; obs.phase=' + String((obs as any)?.phase || '?') + ' turn_player='
-          + String((obs as any)?.turn_player || '?') + ' prompt=' + prompt
-          + '; strict order: earlier prompts must be covered by a prior block/auto/policy, else replan',
-      };
+      const _pst = phaseStepStatus(step, obs, prompt);
+      if (_pst.status === 'wait' || (_top && _top.transitioned)) {
+        return { kind: 'wait', reason: 'phase_not_reached', step, detail: _pst.detail };
+      }
+      return { kind: 'interrupt', reason: _pst.reason || 'phase_transition_unavailable',
+        step, detail: _pst.detail };
     }
     // 2027-01-01 wording fix (parity with Python flow.py): list the canonical
     // step op first and make clear the parenthesised names are ENGINE PROMPTS
@@ -1522,8 +1804,8 @@ export function indexFlowSteps(doc: FlowDoc): StepIndexInfo {
       } else if (op === 'scope') {
         walk(step.steps, path + '.steps', count);
       } else if (op === 'phase') {
-        // 2027-01-01 phase anchor: its steps are primitives too.
-        walk(step.steps, path + '.steps', count);
+        // 2027-01-01 instant phase: pre-transition chains are primitives too.
+        walk((step as any).pre_steps, path + '.pre_steps', count);
       } else if (PRIMITIVE_OPS.has(op)) {
         if (count) {
           n += 1;
@@ -1618,12 +1900,9 @@ export function validateStructure(doc: any): string[] {
         continue;
       }
       if (op === 'phase') {
-        // 2027-01-01 phase anchor (mirrors flow.py _walk_steps).
+        // 2027-01-01 instant phase declaration (mirrors flow.py _walk_steps).
         if (!(PHASE_ANCHOR_NAMES as readonly string[]).includes(String(s.phase || ''))) {
           errors.push(where + '.phase: phase_name_invalid: phase must be ' + PHASE_ANCHOR_NAMES.join('/'));
-        }
-        if (!Array.isArray(s.steps) || !s.steps.length) {
-          errors.push(where + ': empty_phase_block: phase needs a non-empty steps list');
         }
         if (s.owner !== undefined && !['you', 'opponent'].includes(s.owner)) {
           errors.push(where + '.owner must be you/opponent');
@@ -1631,10 +1910,32 @@ export function validateStructure(doc: any): string[] {
         if (s.on_mismatch !== undefined && !['skip', 'interrupt'].includes(s.on_mismatch)) {
           errors.push(where + '.on_mismatch must be skip or interrupt');
         }
-        if (!/^steps\[\d+\]$/.test(where)) {
-          errors.push(where + ': phase_not_allowed_here: phase must be a top-level step');
+        for (const k of Object.keys(s)) {
+          if (!['op', 'phase', 'pre_steps', 'owner', 'on_mismatch', 'note'].includes(k)) {
+            errors.push(where + ': field ' + k + ' not allowed for op phase');
+          }
         }
-        walk(s.steps || [], depth + 1, where + '.steps');
+        if ((s as any).steps !== undefined) {
+          errors.push(where + '.steps: phase_legacy_steps: the old phase container steps field is removed (2027-01-01 instant semantics): phase is a transition declaration, in-phase actions are plain sibling steps after it, and the braces became pre_steps (chain before the transition)');
+        }
+        const _pre: any = (s as any).pre_steps;
+        if (_pre !== undefined) {
+          if (!Array.isArray(_pre) || !_pre.length) {
+            errors.push(where + '.pre_steps must be a non-empty list of pre-transition chain steps');
+          } else {
+            for (let i = 0; i < _pre.length; i++) {
+              const p = _pre[i] || {};
+              const pop = p.op;
+              const ok = pop === 'chain' || pop === 'chain_pass' || (pop === 'scope'
+                && Array.isArray(p.steps) && p.steps[0] && p.steps[0].op === 'opponent'
+                && p.steps[0].match && p.steps[0].match.kind === 'chain');
+              if (!ok) {
+                errors.push(where + '.pre_steps[' + i + ']: phase_pre_stmt_invalid: phase braces (pre_steps) may only hold chain / chain_pass / opp chain; in-phase actions (activate/summon/select_card/...) must be plain sibling steps after the phase declaration');
+              }
+            }
+            walk(_pre, depth + 1, where + '.pre_steps');
+          }
+        }
         count += 1;
         continue;
       }

@@ -279,19 +279,20 @@ test('2026-12-31 default chain: an illegal override fails closed (default_overri
 });
 
 test('2026-12-31 forced single offer is auto-answered without a written step', () => {
-  const st = newFlowState({ schema: 'ygo-flow/1', id: 'f', deck: 'd', steps: [{ op: 'end' }] } as any);
+  // 2027-01-01 phase End / end split: `end` needs the End Phase; use a neutral
+  // step here so the forced-unique auto path is what is under test.
+  const st = newFlowState({ schema: 'ygo-flow/1', id: 'f', deck: 'd', steps: [{ op: 'chain_pass' }] } as any);
   const r = tryExecute(st as any, 'select_option', {}, [{ id: '7', kind: 'option', label: '选项 0' }] as any, {} as any);
-  expect(r).toMatchObject({ kind: 'auto', choice: ['7'], auto: 'forced_unique' });
-  const r2 = tryExecute(newFlowState({ schema: 'ygo-flow/1', id: 'f', deck: 'd', steps: [{ op: 'end' }] } as any) as any,
+  expect(r).toMatchObject({ kind: 'auto', choice: ['7'], auto: 'mechanic_select_option' });
+  const r2 = tryExecute(newFlowState({ schema: 'ygo-flow/1', id: 'f', deck: 'd', steps: [{ op: 'chain_pass' }] } as any) as any,
     'select_option', {}, [{ id: '7', kind: 'option' }, { id: '8', kind: 'option' }] as any, {} as any);
-  expect(r2.kind).toBe('interrupt');
-  expect((r2 as any).reason).toBe('prompt_mismatch');
-  // an explicit flow.auto mapping is an assertion: a failed auto is not replaced
+  // 2027-01-01 flow.auto removed: select_option defaults to index 0 mechanically.
+  expect(r2).toMatchObject({ kind: 'auto', choice: ['7'], auto: 'mechanic_select_option' });
+  // flow.auto is gone: an old auto field is ignored and the mechanic default applies
   const st3 = newFlowState({ schema: 'ygo-flow/1', id: 'f', deck: 'd',
-    auto: { select_option: { index: 3 } }, steps: [{ op: 'end' }] } as any);
+    auto: { select_option: { index: 3 } }, steps: [{ op: 'chain_pass' }] } as any);
   const r3 = tryExecute(st3 as any, 'select_option', {}, [{ id: '7', kind: 'option' }] as any, {} as any);
-  expect(r3.kind).toBe('interrupt');
-  expect((r3 as any).reason).toBe('prompt_mismatch');
+  expect(r3).toMatchObject({ kind: 'auto', choice: ['7'], auto: 'mechanic_select_option' });
 });
 
 test('2026-12-31 parameter omission: written select_card count is a strict assertion', () => {

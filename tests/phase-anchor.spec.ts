@@ -120,9 +120,8 @@ const CHAIN_OFFERS: any[] = [
 
 test('phase anchor unit: own Draw matches select_chain, runs the direct card chain as an action', () => {
   const flow = flowOf([
-    { op: 'phase', phase: 'Draw', steps: [
-      { op: 'chain', card_id: 23434538, follow: [{ op: 'option', index: 0 }] },
-    ] },
+    { op: 'phase', phase: 'Draw' },
+    { op: 'chain', card_id: 23434538, follow: [{ op: 'option', index: 0 }] },
   ]);
   const st = newFlowState(flow);
   const obs: any = { turn: 1, phase: 'Draw', turn_player: 'you', chain: [] };
@@ -138,35 +137,52 @@ test('phase anchor unit: own Draw matches select_chain, runs the direct card cha
 });
 
 test('phase anchor unit: surface/strict-order rules (own phase, auto coverage, no match detail)', () => {
-  const obs: any = { turn: 1, phase: 'Draw', turn_player: 'you', chain: [] };
-  const main1 = flowOf([{ op: 'phase', phase: 'Main1', steps: [{ op: 'end' }] }]);
-  const st = newFlowState(main1);
-  const r: any = tryExecute(st, 'select_chain', {}, CHAIN_OFFERS, obs);
+  // 2027-01-01 instant phase: phase = time point; siblings are in-phase steps.
+  const draw: any = { turn: 1, phase: 'Draw', turn_player: 'you', chain: [] };
+  const main1: any = { turn: 1, phase: 'Main1', turn_player: 'you', chain: [] };
+  const flow = flowOf([
+    { op: 'phase', phase: 'Main1' },
+    { op: 'phase', phase: 'End' },
+    { op: 'end' },
+  ]);
+  const st = newFlowState(flow);
+  const w: any = tryExecute(st, 'select_chain', {}, CHAIN_OFFERS, draw);
+  expect(w.kind).toBe('wait');
+  const t: any = tryExecute(st, 'select_idle', { can_end_phase: true },
+    [{ id: 'end', kind: 'end' }], main1);
+  expect(t).toMatchObject({ kind: 'step', choice: ['end'] });
+  const done: any = tryExecute(st, 'select_chain', {}, [{ id: 'no', kind: 'no' }],
+    { turn: 1, phase: 'End', turn_player: 'you', chain: [] });
+  expect(done.kind).toBe('done');
+  // pre-transition braces: chain runs BEFORE the transition; already in the
+  // declared phase -> the pre window is gone (located error instead of silently
+  // running the chain inside the phase).
+  const pre = flowOf([
+    { op: 'phase', phase: 'Main1', pre_steps: [
+      { op: 'chain', card_id: 23434538, follow: [{ op: 'option', index: 0 }] },
+    ] },
+  ]);
+  const stPre = newFlowState(pre);
+  const r: any = tryExecute(stPre, 'select_idle', {}, [{ id: 'end', kind: 'end' }], main1);
   expect(r.kind).toBe('interrupt');
-  expect(r.reason).toBe('phase_anchor_not_matched');
-  expect(String(r.detail)).toContain('phase=Main1');
-  expect(tryExecute(st, 'select_idle', {}, [{ id: 'end', kind: 'end' }],
-    { ...obs, phase: 'Main1' })).toMatchObject({ kind: 'step', choice: ['end'] });
-  const draw = flowOf([{ op: 'phase', phase: 'Draw', steps: [
-    { op: 'chain', card_id: 23434538, follow: [{ op: 'option', index: 0 }] },
-  ] }]);
-  const st2 = newFlowState(draw);
-  const a: any = tryExecute(st2, 'select_option', {},
-    [{ id: 'option:0', kind: 'option', label: 'x' }], obs);
-  expect(a).toMatchObject({ kind: 'auto', choice: ['option:0'] });
-  expect(st2.steps_executed).toBe(0);
-  expect(peek(st2, obs, { prompt: 'select_chain' })).toMatchObject({ op: 'chain' });
+  expect(r.reason).toBe('phase_pre_window_missed');
+  const stPre2 = newFlowState(pre);
+  const r2: any = tryExecute(stPre2, 'select_chain', {}, CHAIN_OFFERS,
+    { turn: 1, phase: 'Standby', turn_player: 'you', chain: [] });
+  expect(r2).toMatchObject({ kind: 'step', choice: ['chain:0'] });
+  expect(r2.phase_anchored).toBe(true);
 });
 
 test('phase anchor unit: opp phase matches the phase_enter observation only, and chain_pass is not an action', () => {
-  const opp = flowOf([{ op: 'phase', phase: 'Battle', owner: 'opponent', steps: [
+  const opp = flowOf([
+    { op: 'phase', phase: 'Battle', owner: 'opponent' },
     { op: 'chain_pass' },
-  ] }]);
+  ]);
   const prev: any = { turn: 2, phase: 'Main1', turn_player: 'opponent', chain: [] };
   const cur: any = { turn: 2, phase: 'BattleStart', turn_player: 'opponent', chain: [] };
   expect(phaseAnchorMatches(opp.steps[0], cur, 'select_chain', prev)).toBe(true);
   expect(phaseAnchorMatches(opp.steps[0], cur, 'select_chain', null)).toBe(true);
-  expect(phaseAnchorMatches(opp.steps[0], cur, 'select_chain', cur)).toBe(false);
+  expect(phaseAnchorMatches(opp.steps[0], cur, 'select_chain', cur)).toBe(true);
   expect(phaseAnchorMatches(opp.steps[0], { ...cur, turn_player: 'you' }, 'select_chain', prev)).toBe(false);
   const st = newFlowState(opp);
   const r: any = tryExecute(st, 'select_chain', {},
@@ -200,23 +216,25 @@ test('chain step answers an engine select_effect_yn window for its own card (imp
   const st2 = newFlowState({ ...flow, auto: {} });
   const r2: any = tryExecute(st2, 'select_effect_yn',
     { card: { id: 99999999, name: 'other card' } }, offers, obs);
-  expect(r2.kind).toBe('interrupt');
+  // 2027-01-01 flow.auto removed: other yn windows default to yes (mechanic).
+  expect(r2).toMatchObject({ kind: 'auto', choice: ['yes'], auto: 'mechanic_yes' });
   expect(st2.steps_executed).toBe(0);
 });
 
 test('phase anchor real engine: phase Main1 { summon } anchors at our select_idle and completes', async () => {
   jest.setTimeout(180000);
   expect(ourGrab.context.phase).toBe('Main1');
-  const flow = flowOf([{ op: 'phase', phase: 'Main1', steps: [
+  const flow = flowOf([
+    { op: 'phase', phase: 'Main1' },
     { op: 'summon', card_id: 23401839 },
-  ] }]);
+  ]);
   const out = await runDryrun(inputAt(ourGrab, flow), runtime);
   expect(out.ok).toBe(true);
   expect(out.baseline.status).toBe('flow_completed');
   const tr: any[] = out.baseline.trace as any[];
   expect(tr[0]).toMatchObject({ event: 'phase_anchor', phase: 'Main1', owner: 'you' });
   const steps = tr.filter((t) => t.event === 'step');
-  expect(steps[0]).toMatchObject({ op: 'summon', path: 'steps[0].steps[0]', prompt: 'select_idle' });
+  expect(steps[0]).toMatchObject({ op: 'summon', path: 'steps[1]', prompt: 'select_idle' });
   expect((out.baseline as any).stats.phase_anchors).toBe(1);
   expect((out.baseline.steps || []).every((s: any) => s.outcome === 'executed')).toBe(true);
 });
@@ -225,9 +243,10 @@ test('phase anchor real engine: opp phase Battle drives the opponent Main1->Batt
   jest.setTimeout(180000);
   expect(oppGrab.context.phase).toBe('Main1');
   expect(oppGrab.context.turn_player).toBe(1);
-  const flow = flowOf([{ op: 'phase', phase: 'Battle', owner: 'opponent', steps: [
+  const flow = flowOf([
+    { op: 'phase', phase: 'Battle', owner: 'opponent' },
     { op: 'chain', card_id: 23434538 },
-  ] }]);
+  ]);
   const out = await runDryrun(inputAt(oppGrab, flow), runtime);
   const tr: any[] = out.baseline.trace as any[];
   const drive = tr.find((t) => t.event === 'opponent' && t.op === 'phase_drive');
@@ -248,9 +267,10 @@ test('phase anchor real engine: opp phase Draw matches at our select_chain in th
   jest.setTimeout(180000);
   expect(oppDrawChainGrab.context.phase).toBe('Draw');
   expect(oppDrawChainGrab.context.turn_player).toBe(1);
-  const flow = flowOf([{ op: 'phase', phase: 'Draw', owner: 'opponent', steps: [
+  const flow = flowOf([
+    { op: 'phase', phase: 'Draw', owner: 'opponent' },
     { op: 'chain_pass' },
-  ] }]);
+  ]);
   const out = await runDryrun(inputAt(oppDrawChainGrab, flow), runtime);
   const tr: any[] = out.baseline.trace as any[];
   const anchor = tr.find((t) => t.event === 'phase_anchor');

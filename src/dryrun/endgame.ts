@@ -419,7 +419,6 @@ export async function runEndgameTurn(input: EndgameTurnInput, infra: DryrunInfra
                 const r0 = executeStep(nxt, 'select_chain', params, offers, obs);
                 gate = !!(r0 && r0.ok);
               }
-              if (!gate) gate = !!selectChainAutoOffer(flowState.auto, offers);
             } catch { gate = false; }
             if (gate) {
               let trial: FlowState | null = null;

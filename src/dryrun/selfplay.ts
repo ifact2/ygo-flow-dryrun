@@ -1007,7 +1007,7 @@ export async function runCounterfactual(
               if (r0 && r0.ok) _ok = true;
             }
             if (!_ok) {
-              const names = ((flowState as any).auto && (flowState as any).auto.select_chain && (flowState as any).auto.select_chain.names) || [];
+    const names: any[] = [];
               if (Array.isArray(names) && names.length) {
                 for (const o of ((ap.offers || []) as Offer[])) {
                   if (o && (o as any).kind === 'chain' && names.some((nm: unknown) => nameEntryMatchesOffer(nm, o as Offer))) { _ok = true; break; }

@@ -1072,8 +1072,15 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
             const _nxt = peek(flowState, obs,
               { onUnknownCondition: (k, s) => onUnknownCondition(k, s, 'chain'),
                 prompt, previousObs, onPhaseAnchor });
+            const _endNext = !!(_nxt && (_nxt as any).op === 'end');
             const _explicitChain = !!(_nxt && ((_nxt as any).op === 'chain' || (_nxt as any).op === 'chain_pass'));
-            if (_explicitChain) {
+            if (_endNext) {
+              // 2027-01-01 phase End / end split: `end` is a no-prompt turn-end
+              // declaration.  Consume it (and any following no-prompt steps) on
+              // the trial; a `done` result commits the flow state.  The current
+              // End-phase chain window is still mechanically passed below.
+              gate = true;
+            } else if (_explicitChain) {
               // 2027-01-01 flow-only decisions (user ruling): an explicit
               // chain/chain_pass step applies to EVERY select_chain window of
               // ours, including the opponent's turn (handtrap / quick-effect
@@ -1097,7 +1104,6 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
               const r0: any = executeStep(_nxt as any, 'select_chain', chainParams, chainOffers, obs);
               gate = !!(r0 && r0.ok);
             }
-            if (!gate) gate = !!selectChainAutoOffer(flowState.auto, chainOffers);
             if (gate) {
               let trial: FlowState | null = null;
               try { trial = cloneFlowState(flowState); } catch { trial = null; }
@@ -1152,6 +1158,20 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
                     step: _nxt,
                     detail: 'no legal offer maps to this step: explicit chain step does not map this chain window (no matching chain offer or any_forced blocks chain_pass)',
                   };
+                } else if (fr && fr.kind === 'done') {
+                  Object.assign(flowState as any, trial);
+                  if (_endNext) {
+                    // `end` is a no-prompt declaration: mark it executed and
+                    // record the turn-end step; the current chain window is
+                    // still mechanically passed below.
+                    try { markStep(_nxt as any, 'executed'); } catch { /* ignore */ }
+                    const _em = metaOf(indexInfo, _nxt as any);
+                    pushTrace({ event: 'step', step: _em ? _em.step : null,
+                      path: _em ? _em.path : null, op: 'end', prompt, choice: [],
+                      detail: 'turn end declared (end consumed)' });
+                    ourSteps += 1; stats.steps_executed = ourSteps;
+                    lastStepMeta = _em ? { step: _em.step, path: _em.path, op: 'end', product: null } : null;
+                  }
                 }
               }
             }
@@ -1587,6 +1607,17 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
         break;
       }
 
+      if (res.kind === 'wait') {
+        // 2027-01-01 instant phase: the phase declaration is not reached at
+        // this free prompt (intermediate chain windows never reach here: the
+        // chain gate keeps the flow installed and mechanically passes).
+        finishWith('flow_interrupted', {
+          step: null, path: null, code: 'phase_not_reached', reason: 'phase_not_reached',
+          message: res.detail || 'phase declaration not reached at this prompt', prompt,
+        });
+        break;
+      }
+
       if (res.kind === 'step' || res.kind === 'auto') {
         let response: Uint8Array;
         try {
@@ -1630,6 +1661,17 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
           ourSteps += 1;
           stats.steps_executed = ourSteps;
           pushTrace(ev);
+          {
+            const _ec: any = (flowState as any)._end_consumed_step;
+            if (_ec) {
+              try { markStep(_ec, 'executed'); } catch { /* ignore */ }
+              const _ecm = metaOf(indexInfo, _ec);
+              pushTrace({ event: 'step', step: _ecm ? _ecm.step : null,
+                path: _ecm ? _ecm.path : null, op: 'end', prompt: pv.prompt, choice: [],
+                detail: 'turn end declared (phase End transition + trailing end)' });
+              delete (flowState as any)._end_consumed_step;
+            }
+          }
           if (ourSteps > maxStepExecutions) {
             finishWith('engine_limit', { code: 'max_step_executions', reason: 'max_step_executions', message: 'step execution budget exceeded', step: m ? m.step : null });
             break;
