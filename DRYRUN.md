@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # ygo-flow-dryrun — entry points and semantics
 
-> **2027-01-01 同步。** 本文件描述本仓库当前入口与语义；代码已同步到私有 fork `c314713`（`src/dryrun/` 15 文件，9 个 dryrun 测试文件 / 83 tests；全套 21 suites / 123 tests），2027-01-01 设计见 [docs/design-20270101.md](docs/design-20270101.md)。
+> **2027-01-01 同步。** 本文件描述本仓库当前入口与语义；代码已同步到私有 fork `1e81713`（`src/dryrun/` 15 文件，9 个 dryrun 测试文件 / 84 tests；全套 21 suites / 124 tests），2027-01-01 设计见 [docs/design-20270101.md](docs/design-20270101.md)。
 
 Snapshot dry-run for `ygo-flow/1`: restore an ocgcore duel snapshot into a
 fresh WASM module and step a flow through the real engine.  This complements
@@ -39,6 +39,11 @@ the cheap static `flow_check` (the separate `ygo-flow` repository).
   on all our windows; otherwise auto / response-plan / phase-plan / default
   overrides are tried, then a mechanical pass (or first forced offer with
   warning `forced_chain_assumed_first`).
+- `chain <card>` also answers a same-card `select_effect_yn`/`select_yesno`
+  window with `yes` (when a `yes` offer exists and `params.card` matches the
+  step's card selector), ahead of `auto.select_effect_yn`; a window for another
+  card is left to auto / the normal path.  An empty `effect { }` on a chain of
+  a summoned card declares "do not activate the optional trigger".
 - Prompts WindBot answers without the controller (`select_place` etc.) get a
   deterministic legal default + warning `mechanic_auto_default`; explicit
   `place`, mechanic-prompt mapping and the default-override chain are supported.

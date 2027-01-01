@@ -62,7 +62,7 @@ offers, runtime, server, types), `dryrun-server.ts`, `tests/dryrun.spec.ts`,
 `scripts/build-dryrun.js`, `tsconfig.dryrun.json` and the added upstream
 compatibility edits.
 
-The fork branch (`dsh/duel-snapshot`, commit `680d680`, 2027-01-01), synced into
+The fork branch (`dsh/duel-snapshot`, commit `1e81713`, 2027-01-01), synced into
 this repository, contains `src/dryrun/assertions.ts`, `premises.ts`,
 `resolution.ts`, `selfplay.ts`, `endgame.ts`, `process-listeners.ts`, many
 changes to the files above, the tests `tests/dryrun-assert.spec.ts`,

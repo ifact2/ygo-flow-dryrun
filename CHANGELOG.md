@@ -3,6 +3,20 @@
 
 本仓库的变更记录。仓库处于**高频开发状态**：main 直推、无版本化发布、无稳定性保证；API/DSL 可能随时变化。设计/文档与代码的时间差请先读 README 顶部说明。
 
+## 2027-01-01 — 同步 fork `1e81713`（chain 对同名卡 effect_yn 隐含 yes）
+
+### 代码
+
+- `src/dryrun/flow-engine.ts`（fork `1e81713`）：`chain <卡> { effect { ... } }` 声明“发动这张卡的效果”时，若引擎把可选登场诱发推成 `select_effect_yn`/`select_yesno`（`params.card` 指向该卡）而不是 `select_chain` offer，chain 步骤在存在 `yes` offer 且 `params.card` 命中该卡时答 `yes`（detail `chain implies effect_yes (engine yn adapter)`）；该应答优先于 `auto.select_effect_yn`（即使 auto 写 `yes=false`）。窗口指向别的卡时 chain 不应答，交回 auto / 正常路径。规则与 L1 `ygo_flow/flow.py::execute_step` 同源。
+
+### 测试
+
+- `tests/phase-anchor.spec.ts` 新增 1 个用例（chain 对同名卡 yn 应答 yes / 胜过 auto yes=false / 别的卡不答）；全套 **21 suites / 124 tests** 通过（dryrun 9 suites / 84 tests；`YGOPRO_DIR` 使用本地素材，2027-01-01 实测）。
+
+### 文档
+
+- README、`DRYRUN.md`、`docs/design-20270101.md`、`docs/core-dryrun-contract.md`（快照注记）、`THIRD_PARTY_NOTICES.md` 同步 fork `1e81713` 与 chain→yn 语义、测试数。
+
 ## 2027-01-01 — 同步 fork `c314713`（prompt_mismatch 文案与 unselect chain gate）
 
 ### 代码
