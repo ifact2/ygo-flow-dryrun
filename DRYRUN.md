@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # ygo-flow-dryrun — entry points and semantics
 
-> **2027-01-01 同步。** 本文件描述本仓库当前入口与语义；代码已同步到私有 fork `1e81713`（`src/dryrun/` 15 文件，9 个 dryrun 测试文件 / 84 tests；全套 21 suites / 124 tests），2027-01-01 设计见 [docs/design-20270101.md](docs/design-20270101.md)。
+> **2027-01-02 同步。** 本文件描述本仓库当前入口与语义；代码已同步到私有 fork `2be396e`（`src/dryrun/` 15 文件，9 个 dryrun 测试文件 / 84 tests；全套 21 suites / 124 tests），设计见 [docs/design-20270101.md](docs/design-20270101.md)。2027-01-01 起 DSL 语义变化：`phase` 瞬时转阶段、`phase End`/`end` 分离、`flow.auto` 移除（机械默认无条件）、`spsummon` 改名、`chain` 可无块，见下方。
 
 Snapshot dry-run for `ygo-flow/1`: restore an ocgcore duel snapshot into a
 fresh WASM module and step a flow through the real engine.  This complements
@@ -32,20 +32,36 @@ the cheap static `flow_check` (the separate `ygo-flow` repository).
 
 ## Semantics (same as the Python ygo-flow/1 engine)
 
-- Step matching: `peek` / `advance` / `try_execute` / `execute_step` /
-  `execute_auto` and the tri-state state conditions are ported 1:1 from the
-  `ygo-flow` Python engine; step ordinals are 1-based pre-order primitive steps.
+- Step matching: `peek` / `advance` / `try_execute` / `execute_step` and the
+  tri-state state conditions are ported 1:1 from the `ygo-flow` Python engine;
+  step ordinals are 1-based pre-order primitive steps. `mechanicAuto` mirrors
+  `flow.py::mechanic_auto`.
+- `flow.auto` is gone (2027-01-01): `newFlowState` ignores any legacy `auto`
+  field and the L1 compiler rejects it (`text_auto_removed` / `auto_removed`).
+  Mechanic defaults are unconditional: `select_card` `count=min`, `select_option`
+  index 0, `select_position` face-up attack, `select_place` first legal place,
+  `select_effect_yn`/`select_yesno` default `yes`.
+- `phase X` is an instant transition declaration: plain sibling steps after it
+  are the in-phase actions and braces hold only pre-transition chain steps
+  (`chain`/`chain_pass`/`opp chain`). The engine waits for the engine phase to
+  arrive (a `wait` result; reached at the wrong prompt →`phase_not_reached`
+  interrupt); intermediate `select_chain` windows are mechanically passed while
+  the flow stays installed. `phase End` enters the End phase; `end` ends the
+  turn, and a bare `end` expands to `[phase End, end]`. When `end` immediately
+  follows the End transition, the trailing end closes the End phase frame and
+  anchors its parent so following siblings (e.g. an `opp` scope) are not blocked.
 - `select_chain` windows (both players): explicit `chain`/`chain_pass` steps apply
-  on all our windows; otherwise auto / response-plan / phase-plan / default
-  overrides are tried, then a mechanical pass (or first forced offer with
-  warning `forced_chain_assumed_first`).
+  on all our windows; otherwise response-plan / phase-plan / default overrides
+  are tried, then a mechanical pass (or first forced offer with warning
+  `forced_chain_assumed_first`). The End-phase own `select_chain` window is
+  mechanically passed too.
 - `chain <card>` also answers a same-card `select_effect_yn`/`select_yesno`
   window with `yes` (when a `yes` offer exists and `params.card` matches the
-  step's card selector), ahead of `auto.select_effect_yn`; a window for another
-  card is left to auto / the normal path.  `chain <card> { }` activates with no
-  explicit resolution steps (`effect { }` may be omitted); to decline an optional
-  trigger use `chain_pass`, or an empty/`pass`/`effect_no` body in the
-  `spsummon_effect` macro.
+  step's card selector), ahead of the mechanic default; a window for another
+  card is left to the mechanic default / normal path.  `chain <card> { }` (or a
+  bare `chain <card>`) activates with no explicit resolution steps (`effect { }`
+  may be omitted); to decline an optional trigger use `chain_pass`, or an
+  empty/`pass`/`effect_no` body in the `spsummon` macro.
 - Prompts WindBot answers without the controller (`select_place` etc.) get a
   deterministic legal default + warning `mechanic_auto_default`; explicit
   `place`, mechanic-prompt mapping and the default-override chain are supported.
@@ -55,8 +71,8 @@ the cheap static `flow_check` (the separate `ygo-flow` repository).
   `count=0` as a cancel/empty selection. Too few candidates interrupt with
   `step_no_legal_mapping`. After the last toggle a completed toggle plan is
   consumed as `auto_done` before the next `select_chain` window is evaluated, so
-  an explicit `chain`/`chain_pass` (or `auto.select_chain`) step written after
-  the `select_card` answers that chain gate directly; if no flow step can answer
+  an explicit `chain`/`chain_pass` step written after the `select_card` answers
+  that chain gate directly; if no flow step can answer
   the residual `select_unselect_card` prompt, the interrupt is
   `resolution_incomplete` with an actionable message (add `select_card` inside
   the action's `effect{}`), not `unsupported_prompt`.
@@ -79,7 +95,7 @@ the cheap static `flow_check` (the separate `ygo-flow` repository).
   ResponseBase message or the phase/turn: the snapshot channel / `duel_context`
   supplies those separately.
 - No full general response-policy engine: support is limited to explicit
-  steps, auto/response/phase plans, default overrides and mechanical defaults.
+  steps, response/phase plans, default overrides and mechanical defaults.
   No opponent model beyond one hypothesis, `opp` scope driving and greedy
   stand-ins; no hypothetical hand injection; no `select_sum` / `announce_*` /
   `select_counter`; `select_card` hint_name is unavailable.

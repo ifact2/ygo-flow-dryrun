@@ -3,9 +3,30 @@
 
 本仓库的变更记录。仓库处于**高频开发状态**：main 直推、无版本化发布、无稳定性保证；API/DSL 可能随时变化。设计/文档与代码的时间差请先读 README 顶部说明。
 
+## 2027-01-02 — 同步 fork `2be396e`：phase 瞬时语义 / `flow.auto` 移除 / `phase End` 与 `end` 分离 / `spsummon` 改名（L2）
+
+### 破坏性更新（DSL 语义，与 L1 `ygo-flow` 对齐）
+
+- `phase X` 改为**瞬时转阶段声明**：平级后续步骤是该阶段行动；`phase X { ... }` 花括号只允许转入前连锁（`chain`/`chain_pass`/`opp chain`）。dryrun 在阶段确认前 `wait`，错误 prompt 提前到达报 `phase_not_reached` 中断；旧 `phase.steps` 容器报 `phase_legacy_steps`，花括号内阶段行动报 `phase_pre_stmt_invalid`。
+- `phase End` = 进入结束阶段；`end` = 回合真正结束；裸 `end` 自动展开为 `[phase End, end]`，`end { ... }` 不再接受。End 阶段己方 `select_chain` 窗口机械 pass；`phase End` 后紧跟 `end` 时，尾随 `end` 关闭 End phase frame 并锚定父层（`2be396e`），避免阻塞后续 sibling / `opp` scope。
+- `flow.auto` 完全移除：`newFlowState` 忽略遗留 `auto` 字段，推演改走无条件机械默认 `mechanicAuto`（`select_card` count=min / `select_option` 0 / `select_position` face_up_attack / `select_place` 首个合法 / `select_effect_yn`、`select_yesno` 默认 yes）；L1 编译器对 `auto` 报 `text_auto_removed` / `auto_removed`。`executeAuto`/`selectChainAutoOffer` 仅保留导出、不再被推演路径调用。
+- `spsummon_effect` 改名 `spsummon`：effect{} 内为宏（L1 展开），顶层为原语，由 dryrun 执行 canonical 的 `spsummon`。
+- `chain <卡名>` / `opp chain <卡名>` 可省略花括号（无块=只声明发动/对手动作）；`chain` 对同名卡的 `select_effect_yn`/`select_yesno` 窗口仍隐含 `yes`，优先级高于机械默认。
+
+### 代码（fork `3464f84` + `2be396e`）
+
+- `src/dryrun/flow-engine.ts`：phase 帧（`pre_steps`/等待确认/transition）、`phase End`/`end` 分离、裸 `end` sugar（`expandEndSugarSteps`）、`mechanicAuto`、`validateStructure` 对旧 phase 容器/`pre_steps` 的校验、尾随 `end` 关闭 End frame。
+- `src/dryrun/dryrun.ts`：chain gate 消费尾随 `end`（`_end_consumed_step`）并记录 `end` step trace；`wait` 结果在错误 prompt 报 `phase_not_reached`；移除 chain gate 的 `auto.select_chain` 依赖。
+- `src/dryrun/endgame.ts`、`selfplay.ts`：移除 `flow.auto` 依赖。
+- `tests/phase-anchor.spec.ts`、`tests/dryrun.spec.ts`：迁移到 phase 瞬时/`phase End`/`end`/无 `auto` 语义；全套 **21 suites / 124 tests** 通过，dryrun 相关 **9 suites / 84 tests**（2027-01-02，需自备 `YGOPRO_DIR`）。
+
+### 文档
+
+- README（状态/设计速览/默认决策链/能力与测试数，fork `2be396e`）、`DRYRUN.md`、`docs/design-20270101.md`、`docs/core-dryrun-contract.md`（快照注记与 2027-01-01 破坏性更新说明）同步；修正 `spsummon_effect` → `spsummon` 的遗留表述。
+
 ## 2027-01-01 — 文档澄清：chain 空块 vs 宏内不发动
 
-- 澄清 `chain <卡> { }` 空块 = 只声明发动、不写显式结算步骤（`effect { }` 可省略）；要表示不发动登场诱发用 `chain_pass`，或在 `spsummon_effect` 宏里写空块/`pass`/`effect_no`。README、`docs/design-20270101.md`、`DRYRUN.md` 同步（不改代码/测试）。
+- 澄清 `chain <卡> { }` 空块 = 只声明发动、不写显式结算步骤（`effect { }` 可省略）；要表示不发动登场诱发用 `chain_pass`，或在 `spsummon` 宏里写空块/`pass`/`effect_no`。README、`docs/design-20270101.md`、`DRYRUN.md` 同步（不改代码/测试）。
 
 ## 2027-01-01 — 同步 fork `1e81713`（chain 对同名卡 effect_yn 隐含 yes）
 

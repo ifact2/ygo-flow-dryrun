@@ -62,14 +62,17 @@ offers, runtime, server, types), `dryrun-server.ts`, `tests/dryrun.spec.ts`,
 `scripts/build-dryrun.js`, `tsconfig.dryrun.json` and the added upstream
 compatibility edits.
 
-The fork branch (`dsh/duel-snapshot`, commit `1e81713`, 2027-01-01), synced into
+The fork branch (`dsh/duel-snapshot`, commit `2be396e`, 2027-01-02), synced into
 this repository, contains `src/dryrun/assertions.ts`, `premises.ts`,
 `resolution.ts`, `selfplay.ts`, `endgame.ts`, `process-listeners.ts`, many
 changes to the files above, the tests `tests/dryrun-assert.spec.ts`,
 `dryrun-premises.spec.ts`, `dryrun-resolution.spec.ts`, `dryrun-static.spec.ts`,
 `phase-anchor.spec.ts`, `response-plan.spec.ts`, `select-unselect.spec.ts`,
 `selfplay.spec.ts`, an updated `tests/dryrun.spec.ts`, and the `dryrun-server.ts`
-concurrency changes.  Those additions are AGPL-3.0-or-later as well.
+concurrency changes.  It also includes the 2027-01-01 instant-phase semantics,
+the `phase End`/`end` split, unconditional mechanic defaults with `flow.auto`
+removal, the `spsummon` rename, and the `2be396e` trailing-end frame fix.
+Those additions are AGPL-3.0-or-later as well.
 
 They contain a 1:1 TypeScript port of the ygo-flow/1 interpreter and condition
 evaluator from the separate `ygo-flow` (MIT) repository; the original Python
