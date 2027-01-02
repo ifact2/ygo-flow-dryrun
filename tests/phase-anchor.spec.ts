@@ -212,12 +212,13 @@ test('chain step answers an engine select_effect_yn window for its own card (imp
   const r3: any = tryExecute(st3, 'select_effect_yn',
     { card: { id: 76072561, name: '闪刀姬=零露' } }, offers, obs);
   expect(r3).toMatchObject({ kind: 'step', choice: ['yes'] });
-  // no auto fallback: a yn window naming another card is not answered
+  // 2027-01-02 user ruling: an ACTIVE flow answers an optional trigger yn
+  // window it did not declare with an explicit plan-driven no (the global
+  // mechanic default yes only applies when no flow covers the window).
   const st2 = newFlowState({ ...flow, auto: {} });
   const r2: any = tryExecute(st2, 'select_effect_yn',
     { card: { id: 99999999, name: 'other card' } }, offers, obs);
-  // 2027-01-01 flow.auto removed: other yn windows default to yes (mechanic).
-  expect(r2).toMatchObject({ kind: 'auto', choice: ['yes'], auto: 'mechanic_yes' });
+  expect(r2).toMatchObject({ kind: 'auto', choice: ['no'], auto: 'plan_effect_no' });
   expect(st2.steps_executed).toBe(0);
 });
 
@@ -300,4 +301,46 @@ test('flow-only decisions: explicit chain_pass runs at an opponent-turn select_c
   const step = tr.find((t) => t.event === 'step' && t.op === 'chain_pass');
   expect(step).toMatchObject({ prompt: 'select_chain', choice: ['no'] });
   expect(['flow_completed', 'opponent_decision']).toContain(out.baseline.status);
+});
+
+test('2027-01-02 explicit chain pre-window miss reports phase_pre_window_missed, not step_no_legal_mapping (real Draw snapshot)', async () => {
+  jest.setTimeout(180000);
+  expect(oppDrawChainGrab.context.phase).toBe('Draw');
+  // `phase Draw { chain ... }` compiles to phase.pre_steps.  The snapshot is
+  // already at our select_chain in the Draw phase: the pre-transition window
+  // is gone.  The chain offer itself is not the problem, so the dryrun error
+  // must keep the root cause and the fix hint instead of claiming that no
+  // chain offer matches the window.
+  const flow = flowOf([
+    { op: 'phase', phase: 'Draw', pre_steps: [
+      { op: 'chain', card_id: 20508881, follow: [{ op: 'option', index: 0 }] },
+    ] },
+  ]);
+  const out = await runDryrun(inputAt(oppDrawChainGrab, flow), runtime);
+  const errs: any[] = (out.baseline.errors as any[]) || [];
+  expect(errs.length).toBeGreaterThan(0);
+  expect(errs[0].code).toBe('phase_pre_window_missed');
+  expect(errs[0].reason).toBe('phase_pre_window_missed');
+  expect(String(errs[0].message)).toContain('平级 chain');
+  expect(String(errs[0].message)).not.toContain('no matching chain offer');
+  expect(out.baseline.status).toBe('flow_interrupted');
+});
+
+test('2027-01-02 flat `phase Draw` + sibling chain is the legal in-phase form (unit)', () => {
+  const flow = flowOf([
+    { op: 'phase', phase: 'Draw' },
+    { op: 'chain', card_id: 20508881, follow: [{ op: 'option', index: 0 }] },
+  ]);
+  const st = newFlowState(flow);
+  const obs: any = { turn: 1, phase: 'Draw', turn_player: 'you', chain: [] };
+  const offers: any[] = [
+    { id: 'chain:0', kind: 'chain', card_id: 20508881,
+      card: { known: true, id: 20508881, name: '绚岚之见神' }, label: '连锁 1: 绚岚之见神' },
+    { id: 'no', kind: 'no', label: '不连锁' },
+  ];
+  const r: any = tryExecute(st, 'select_chain', {}, offers, obs);
+  expect(r.kind).toBe('step');
+  expect(r.choice).toEqual(['chain:0']);
+  expect(r.phase_anchored).toBe(true);
+  expect(st.steps_executed).toBe(1);
 });

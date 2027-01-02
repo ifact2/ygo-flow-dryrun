@@ -328,8 +328,10 @@ test('an optional step is never skipped: an inapplicable step interrupts the flo
   ]);
   const out2 = await runDryrun(input(cond), runtime);
   expect(out2.ok).toBe(true);
+  // 2027-01-02: the untaken else branch is skipped on this path, never an
+  // unexecuted ('not_reached') step of the flow.
   expect(out2.baseline.steps.map((s) => [s.step, s.op, s.outcome])).toEqual([
-    [1, 'summon', 'executed'], [2, 'battle', 'not_reached'],
+    [1, 'summon', 'executed'], [2, 'battle', 'skipped'],
   ]);
 
   const condFalse = baseFlow([
@@ -338,6 +340,69 @@ test('an optional step is never skipped: an inapplicable step interrupts the flo
   const out3 = await runDryrun(input(condFalse), runtime);
   expect(out3.ok).toBe(true);
   expect(out3.baseline.steps.find((s) => s.step === 2)!.outcome).toBe('executed');
+});
+
+test('2027-01-02 if/else taken path only: untaken branch steps are skipped; end -> opponent_decision has no unexecuted step', async () => {
+  jest.setTimeout(180000);
+  // Taken then: summon + nested if (its untaken else is skipped recursively).
+  // Untaken outer else: a nested branch with several steps, all skipped.
+  const flow = baseFlow([
+    { op: 'if', when: { you_lp_gte: 8000 },
+      then: [
+        { op: 'summon', card_id: 23401839 },
+        { op: 'if', when: { you_lp_gte: 1 },
+          then: [], else: [{ op: 'battle' }, { op: 'end' }] },
+      ],
+      else: [
+        { op: 'if', when: { you_lp_lte: 0 },
+          then: [{ op: 'battle' }], else: [{ op: 'mp2' }] },
+        { op: 'end' },
+      ] },
+    { op: 'end' },
+  ]);
+  const out = await runDryrun(input(flow), runtime);
+  expect(out.ok).toBe(false);  // sidecar: end -> opponent decision, not flow_completed
+  expect(out.baseline.status).toBe('opponent_decision');
+  expect(out.errors).toEqual([]);
+  const steps = out.baseline.steps || [];
+  expect(steps.filter((s) => s.outcome === 'not_reached')).toEqual([]);
+  expect(steps.filter((s) => s.outcome === 'skipped').length).toBeGreaterThanOrEqual(4);
+  expect(steps.every((s) => s.outcome === 'executed' || s.outcome === 'skipped')).toBe(true);
+  // the taken outer then branch really executed (summon + trailing end)
+  expect(steps.filter((s) => s.outcome === 'executed').map((s) => s.op)).toEqual(
+    expect.arrayContaining(['summon', 'end']));
+});
+
+test('2027-01-02 branch cases: only the chosen case executes; other cases + default are skipped', async () => {
+  jest.setTimeout(180000);
+  const flow = baseFlow([
+    { op: 'branch', cases: [
+      { when: { you_lp_gte: 9000 }, steps: [{ op: 'battle' }] },
+      { when: { you_lp_gte: 1 }, steps: [{ op: 'summon', card_id: 23401839 }] },
+      { when: { you_lp_gte: 1 }, steps: [{ op: 'mp2' }] },
+    ], default: [{ op: 'battle' }] },
+    { op: 'end' },
+  ]);
+  const out = await runDryrun(input(flow), runtime);
+  expect(out.baseline.status).toBe('opponent_decision');
+  const steps = out.baseline.steps || [];
+  expect(steps.find((s) => s.op === 'summon')!.outcome).toBe('executed');
+  expect(steps.filter((s) => s.outcome === 'skipped').length).toBe(3);
+  expect(steps.filter((s) => s.outcome === 'not_reached')).toEqual([]);
+});
+
+test('2027-01-02 while condition false at entry: body steps are skipped, not unreached', async () => {
+  jest.setTimeout(180000);
+  const flow = baseFlow([
+    { op: 'while', when: { you_lp_gte: 9000 }, max_iters: 2, steps: [{ op: 'battle' }] },
+    { op: 'end' },
+  ]);
+  const out = await runDryrun(input(flow), runtime);
+  expect(out.baseline.status).toBe('opponent_decision');
+  const steps = out.baseline.steps || [];
+  expect(steps.find((s) => s.op === 'battle')!.outcome).toBe('skipped');
+  expect(steps.find((s) => s.op === 'end')!.outcome).toBe('executed');
+  expect(steps.filter((s) => s.outcome === 'not_reached')).toEqual([]);
 });
 
 test('interrupt reports the exact 1-based step ordinal and path (nested)', async () => {
@@ -379,7 +444,11 @@ test('hypothesis: opponent interrupts at window 1 -> comparison reports survives
   expect(out.baseline.steps_executed).toBe(2);
   // m33: the flow no longer stops the instant its last step's response is submitted;
   // the post-summon opponent windows are now simulated too (window 1 is still the first).
-  expect(out.baseline.stats!.opponent_chain_windows).toBe(2);
+  // 2027-01-02 user ruling: the unwritten optional select_effect_yn during the
+  // summon's settlement is now answered with a plan-driven NO instead of the old
+  // mechanic yes; the summon trigger therefore no longer activates and one extra
+  // opponent chain window is reached (2 -> 3).
+  expect(out.baseline.stats!.opponent_chain_windows).toBe(3);
   expect(out.branches).toHaveLength(1);
   const br = out.branches[0];
   expect(br.trigger).toMatchObject({ window: 1, after_step: 1, chain_index: 0, code: 56713174 });
@@ -408,7 +477,7 @@ test('hypothesis not offered at the reached window -> hypothesis_not_applicable;
 });
 
 test('disruptions interface slot is accepted and echoed; malformed flow yields invalid_flow', async () => {
-  const disruptions = { own_remaining: [{ id: 'ash', count: 1 }], opponent_known: [{ card_id: 14558127, count: 2 }], note: 'P6-shape-placeholder' };
+  const disruptions = { own_remaining: [{ id: 'ash', count: 1 }], opponent_known: [{ card_id: 14558127, count: 2 }], note: 'integration-shape-placeholder' };
   const flow = baseFlow([{ op: 'summon', card_id: 23401839 }]);
   const out = await runDryrun(input(flow, { context: { ...(grabbed.context as any), disruptions } } as any), runtime);
   expect(out.ok).toBe(true);

@@ -85,16 +85,41 @@ export function cardLabel(c: OfferCard | undefined): string {
   return name + ' [' + parts.join(', ') + ']';
 }
 
-function effectText(cardDb: CardDatabase, code: number, desc: number): string {
+/**
+ * Runtime parity with WindBot ExternalPilot.EffectText: `desc` is an effect
+ * descriptor (code * 16 + offset); the card text is split on '|' and only the
+ * matching segment is shown.  desc=0 / system descriptors (< base) have no
+ * effect text.  Truncated to 220 chars + '...' exactly like the runtime.
+ */
+export function effectText(cardDb: CardDatabase, code: number, desc: number): string {
   try {
     const info = cardDb.get(code);
     if (!info || !info.desc) return '';
-    let s = info.desc.trim();
+    if (!Number.isFinite(desc) || desc <= 0) return '';
+    const base = code * 16;
+    if (desc < base) return '';
+    const offset = desc - base;
+    const parts = info.desc.split('|');
+    if (offset < 0 || offset >= parts.length) return '';
+    let s = String(parts[offset] || '').trim();
     if (s.length > 220) s = s.slice(0, 220) + '...';
     return s;
   } catch {
     return '';
   }
+}
+
+/**
+ * Runtime-parity chain offer label (ExternalPilot.TrySelectChain):
+ * '连锁 i: <cardLabel> desc=<n>[ [强制发动]][ 效果文本约:<desc-segmented effect>]'.
+ * Exported so jest can pin the same label shape the dryrun sends.
+ */
+export function chainOfferLabel(index: number, card: any, desc: any, forced: boolean,
+                                cardDb: CardDatabase): string {
+  const code = card && typeof card.id === 'number' ? card.id : 0;
+  const eff = code ? effectText(cardDb, code, Number(desc ?? 0)) : '';
+  return '连锁 ' + (index + 1) + ': ' + cardLabel(card) + ' desc=' + (desc ?? '')
+    + (forced ? ' [强制发动]' : '') + (eff ? ' 效果文本约:' + eff : '');
 }
 
 export function buildPromptView(msg: any, cardDb: CardDatabase, viewPlayer: number, expanded = false): PromptView | null {

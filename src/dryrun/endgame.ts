@@ -7,10 +7,10 @@
  * The fork restores the real ocgcore snapshot (same primitive as
  * runCounterfactual: createOcgcoreDuelFromSnapshot), answers the pending
  * decision, then plays ONLY the current turn:
- *   - our seat: the current live default flow (the private controller per-deck flow)
- *     through the same flow-engine tryExecute/peek gates as the live manager,
+ *   - our seat: the current live default flow (an integrating host per-deck flow)
+ *     through the same flow-engine tryExecute/peek gates as the host controller,
  *     plus the flow's response plan / phase policy and the current live
- *     response policy (the private controller per-deck response policy);
+ *     response policy (an integrating host per-deck response policy);
  *   - the opponent: the fork's existing deterministic greedy-standin-v1
  *     (the only opponent policy the fork implements; no LLM, zero cost).
  *

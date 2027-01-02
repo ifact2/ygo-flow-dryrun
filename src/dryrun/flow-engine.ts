@@ -26,7 +26,7 @@ export const PRIMITIVE_OPS = new Set([
   'summon', 'spsummon', 'activate', 'set_monster', 'set_spell', 'reposition',
   'battle', 'attack', 'mp2', 'end_battle', 'end',
   'select_card', 'effect_yes', 'effect_no', 'option', 'position',
-  // 2026-12-31 explicit choices (parity with ygo_flow/flow.py (the L1 DSL engine)).
+  // 2026-12-31 explicit choices (parity with ygo_flow/flow.py (the L1 DSL engine in the ygo-flow repository)).
   'place', 'chain', 'chain_pass',
   'opponent', 'announce', 'assert',
   // 2027-01-01 phase anchor: `phase <name> { ... }` / `opp phase <name> { ... }`.
@@ -495,7 +495,7 @@ function atkOf(o: Offer): number {
   return m ? parseInt(m[1], 10) : 0;
 }
 
-// 2026-12-31 card-reference disambiguation (parity with ygo_flow/flow.py (the L1 DSL engine)).
+// 2026-12-31 card-reference disambiguation (parity with ygo_flow/flow.py (the L1 DSL engine in the ygo-flow repository)).
 // Priority: card_id > card (exact name, else legacy substring) > name_contains;
 // optional zone/location narrows by engine location; index/offer picks a
 // 0-based ordinal among the offers that survive the step's filters.
@@ -654,6 +654,14 @@ function matchKindOffer(step: FlowStep, prompt: string, offers: Offer[], obs?: D
       cands = cands.filter((o) => String(o.label || '').includes(needle) || String(o.card?.name || '').includes(needle));
     }
   }
+  if (op === 'chain' && (step as any).effect !== undefined && (step as any).effect !== null) {
+    // 2027-01-02: effect=N resolved to the contract description on the request
+    // copy.  No effect_desc -> fail closed (never pick the first offer).
+    const anyStep = step as any;
+    if (anyStep.effect_desc === undefined || anyStep.effect_desc === null) return { offer: null };
+    const ed = Number(anyStep.effect_desc);
+    cands = cands.filter((o) => Number((o as any).desc) === ed);
+  }
   if (op === 'attack') {
     if (step.direct_only) cands = cands.filter((o) => String(o.label || '').includes('可直接攻击'));
     const pref = step.prefer || 'max_atk';
@@ -768,7 +776,7 @@ function unselectToggleOffers(offers: Offer[]): Offer[] {
 // re-asks this prompt after every toggle.  The flow still writes ONE select_card
 // step (target cards + count); the runtime turns it into a one-shot toggle
 // sequence (deselect extras, select missing targets) then finish.  Parity with
-// ygo_flow/flow.py (the L1 DSL engine).
+// ygo_flow/flow.py (the L1 DSL engine in the ygo-flow repository).
 
 export interface UnselectPlan {
   empty: boolean;
@@ -906,7 +914,7 @@ function unselectNextAction(plan: UnselectPlan, prompt: string, offers: Offer[])
   return { kind: 'fail', detail: 'selection already matches the plan but finishable=false (no finish offer)' };
 }
 
-// 2026-12-31 explicit select_place choice (parity with ygo_flow/flow.py (the L1 DSL engine)).
+// 2026-12-31 explicit select_place choice (parity with ygo_flow/flow.py (the L1 DSL engine in the ygo-flow repository)).
 // Real place offers: {id:'place:N', kind:'place', label:'选择区域 玩家P 位置L 格S'}.
 // location 4=monster zone, 8=spell/trap zone, 64=extra, 256=field, 512=pendulum.
 const PLACE_ZONE_ALIASES: Record<string, number> = {
@@ -988,7 +996,10 @@ export function resolvePlaceChoice(step: any, params: any, offers: any[]): strin
   return chosen;
 }
 
-export interface StepResult { ok: boolean; choice?: string[]; detail?: string; warnings?: any[] }
+export interface StepResult { ok: boolean; choice?: string[]; detail?: string; warnings?: any[];
+  /** 2027-01-02 plan-driven yn: an explicit chain effect=N did not match the
+   *  asked effect -> answer no without consuming the pending chain step. */
+  effect_yn_no?: boolean }
 
 export function executeStep(step: FlowStep, prompt: string, params: any, offers: Offer[], obs?: DryrunObs): StepResult {
   const op = step.op;
@@ -1053,12 +1064,49 @@ export function executeStep(step: FlowStep, prompt: string, params: any, offers:
     // window (params.card names the card) instead of a select_chain offer.
     // Adapter: answer yes when the window names the chain step's card and a
     // yes offer exists.  A window for another card is left to flow.auto / the
-    // normal path.  Same rule as ygo_flow/flow.py execute_step.
+    // normal path.  Same rule as ygo_flow/flow.py (the L1 DSL engine in the ygo-flow repository) execute_step.
     const pc = params && params.card;
+    const anyStep = step as any;
     if (pc && typeof pc === 'object'
-        && (offers || []).some((o) => o && o.id === 'yes')
         && cardSelectorMatches({ kind: 'chain', card: pc } as any, step, obs)) {
-      return { ok: true, choice: ['yes'], detail: 'chain implies effect_yes (engine yn adapter)' };
+      if (anyStep.effect !== undefined && anyStep.effect !== null) {
+        // 2027-01-02 card-text effect ordinal (effect=N): plan-driven yn.
+        // effect_desc / effect_trigger / effect_descs are transport decoration
+        // added by core_dryrun from the card contract (never in the canonical
+        // flow).  Same rules as ygo_flow/flow.py (the L1 DSL engine in the ygo-flow repository)::_chain_effect_yn_decision.
+        const hasYes = (offers || []).some((o) => o && o.id === 'yes');
+        const hasNo = (offers || []).some((o) => o && o.id === 'no');
+        if (!(hasYes || hasNo)) return { ok: false };
+        if (anyStep.effect_desc === undefined || anyStep.effect_desc === null) {
+          // fail closed: an unresolvable effect selector declines when possible
+          return hasNo
+            ? { ok: false, effect_yn_no: true, detail: 'chain effect=' + String(anyStep.effect) + ': unresolved contract mapping -> plan declines (no)' }
+            : { ok: false };
+        }
+        const ed = Number(anyStep.effect_desc);
+        const raw = params && params.desc;
+        const pd = (raw === undefined || raw === null || raw === '') ? null : Number(raw);
+        const all = Array.isArray(anyStep.effect_descs) ? anyStep.effect_descs.map((x: any) => Number(x)) : [];
+        if (pd !== null && Number.isFinite(pd) && pd === ed) {
+          return { ok: true, choice: ['yes'], detail: 'chain effect=' + String(anyStep.effect) + ' plan effect_yes (yn desc matches)' };
+        }
+        if (pd !== null && Number.isFinite(pd) && pd !== ed && all.includes(pd)) {
+          return hasNo
+            ? { ok: false, effect_yn_no: true, detail: 'chain effect=' + String(anyStep.effect) + ': yn desc=' + String(pd) + ' is another effect of this card -> plan declines (no)' }
+            : { ok: false };
+        }
+        if (anyStep.effect_trigger === true) {
+          return hasYes
+            ? { ok: true, choice: ['yes'], detail: 'chain effect=' + String(anyStep.effect) + ': system trigger question -> plan effect_yes' }
+            : { ok: false };
+        }
+        return hasNo
+          ? { ok: false, effect_yn_no: true, detail: 'chain effect=' + String(anyStep.effect) + ': engine asks a trigger effect but the plan selected a non-trigger effect -> plan declines (no)' }
+          : { ok: false };
+      }
+      if ((offers || []).some((o) => o && o.id === 'yes')) {
+        return { ok: true, choice: ['yes'], detail: 'chain implies effect_yes (engine yn adapter)' };
+      }
     }
   }
   const m = matchKindOffer(step, prompt, offers, obs);
@@ -1131,6 +1179,22 @@ export function mechanicAuto(prompt: string, params: any, offers: Offer[], obs?:
     return null;
   }
   return null;
+}
+
+/** 2027-01-02 user ruling: an active flow answers an unwritten optional
+ *  select_effect_yn window with an explicit plan-driven no.  Only a real
+ *  yes/no decision window qualifies; a unique-offer window stays forced.
+ *  Mirrors ygo_flow/flow.py (the L1 DSL engine in the ygo-flow repository)::plan_declines_effect_yn. */
+export function planDeclinesEffectYn(offers: Offer[]): boolean {
+  let hasYes = false;
+  let hasNo = false;
+  for (const o of (offers || [])) {
+    if (!o || (o as any).id === undefined || (o as any).id === null) continue;
+    const id = String((o as any).id);
+    if (id === 'yes') hasYes = true;
+    if (id === 'no') hasNo = true;
+  }
+  return hasYes && hasNo;
 }
 
 export function executeAuto(auto: any, prompt: string, params: any, offers: Offer[], obs?: DryrunObs): (StepResult & { auto?: string }) | null {
@@ -1243,6 +1307,11 @@ export type TryResult =
 
 export interface TryHooks {
   onSkip?: (step: FlowStep, reason: string) => void;
+  /** 2027-01-02 if/else dryrun verdict: steps of the branch(es) NOT taken are
+   *  deliberately not executed (skipped), not 'not_reached'.  The dry-run reports
+   *  them as outcome=skipped so the whole-flow verdict only judges the steps on
+   *  the actually executed path.  Recursively collect nested branch steps. */
+  onBranchSkip?: (steps: FlowStep[], reason: string) => void;
   /** Return true to treat the unknown condition as true (optimistic dryrun). */
   onUnknownCondition?: (key: string, step: FlowStep | null) => void | boolean;
   onControlEval?: (step: FlowStep, branch: 'if' | 'while', outcome: boolean) => void;
@@ -1421,7 +1490,12 @@ export function peek(state: FlowState, obs: DryrunObs, hooks?: TryHooks): FlowSt
       if ((f.i || 0) === 0 && !f.cond_checked) {
         if (f.when) {
           const onUnknown = (k: string) => hooks?.onUnknownCondition?.(k, null);
-          if (!checkWhen(f.when, obs, onUnknown)) { st.pop(); continue; }
+          if (!checkWhen(f.when, obs, onUnknown)) {
+            // 2027-01-02: a loop whose entry condition is false never executes
+            // its body; those steps are skipped on this path (not unreached).
+            try { hooks?.onBranchSkip?.((f.steps || []) as FlowStep[], 'while_condition_false'); } catch { /* ignore */ }
+            st.pop(); continue;
+          }
         }
         f.cond_checked = true;
       }
@@ -1466,6 +1540,13 @@ export function peek(state: FlowState, obs: DryrunObs, hooks?: TryHooks): FlowSt
     if (op === 'if') {
       f.i++;
       const branch = checkWhen(step.when, obs, (k) => hooks?.onUnknownCondition?.(k, step)) ? step.then : step.else;
+      // 2027-01-02 if/else verdict: the untaken branch is a skipped path.  Its
+      // steps are reported outcome=skipped (never executed on this run); only
+      // the taken branch's execution decides the flow verdict.
+      const _untakenIf = (branch === step.then ? (step.else || []) : (step.then || [])) as FlowStep[];
+      if (_untakenIf.length) {
+        try { hooks?.onBranchSkip?.(_untakenIf, 'if_branch_not_taken'); } catch { /* ignore */ }
+      }
       if (branch && branch.length) st.push({ k: 'seq', steps: branch, i: 0 });
       continue;
     }
@@ -1476,6 +1557,9 @@ export function peek(state: FlowState, obs: DryrunObs, hooks?: TryHooks): FlowSt
     }
     if (op === 'repeat') {
       f.i++;
+      if (!(Number((step as any).times || 1) > 0)) {
+        try { hooks?.onBranchSkip?.(((step as any).steps || []) as FlowStep[], 'repeat_zero_times'); } catch { /* ignore */ }
+      }
       st.push({ k: 'loop', steps: step.steps || [], i: 0, iter: 0, max: Number(step.times || 1), when: null, cond_checked: false });
       continue;
     }
@@ -1483,13 +1567,30 @@ export function peek(state: FlowState, obs: DryrunObs, hooks?: TryHooks): FlowSt
       f.i++;
       let chosen: FlowStep[] | null = null;
       const cases: any[] = Array.isArray((step as any).cases) ? (step as any).cases : [];
+      const _skippedCases: FlowStep[] = [];
       for (const c of cases) {
         if (checkWhen(c?.when, obs, (k) => hooks?.onUnknownCondition?.(k, step))) {
           chosen = (c?.steps || []) as FlowStep[];
           break;
         }
       }
-      if (chosen === null) chosen = ((step as any).default || []) as FlowStep[];
+      if (chosen === null) {
+        chosen = ((step as any).default || []) as FlowStep[];
+        for (const c of cases) _skippedCases.push(...(((c?.steps || []) as FlowStep[])));
+      } else {
+        // cases not taken (failed conditions or not evaluated) + the default
+        // branch are skipped on this run.
+        let _before = true;
+        for (const c of cases) {
+          const _cs = (c?.steps || []) as FlowStep[];
+          if (_before && _cs === chosen) { _before = false; continue; }
+          _skippedCases.push(..._cs);
+        }
+        _skippedCases.push(...(((step as any).default || []) as FlowStep[]));
+      }
+      if (_skippedCases.length) {
+        try { hooks?.onBranchSkip?.(_skippedCases, 'branch_case_not_taken'); } catch { /* ignore */ }
+      }
       if (chosen && chosen.length) st.push({ k: 'seq', steps: chosen, i: 0 });
       continue;
     }
@@ -1501,7 +1602,10 @@ export function peek(state: FlowState, obs: DryrunObs, hooks?: TryHooks): FlowSt
       f.i++;
       if (step.when) {
         const ok = checkWhen(step.when, obs, (k) => hooks?.onUnknownCondition?.(k, step));
-        if (!ok) continue;
+        if (!ok) {
+          try { hooks?.onBranchSkip?.(((step as any).steps || []) as FlowStep[], 'scope_condition_false'); } catch { /* ignore */ }
+          continue;
+        }
       }
       st.push({ k: 'scope', steps: ((step as any).steps || []) as FlowStep[], i: 0,
                 on_mismatch: String((step as any).on_mismatch || 'skip') });
@@ -1724,11 +1828,26 @@ export function tryExecute(state: FlowState, prompt: string, params: any, offers
         detail: 'select_card on select_unselect_card: toggle ' + String((act.offer as any).id) };
     }
     const res = executeStep(step, prompt, params, offers, obs);
+    if ((res as any).effect_yn_no) {
+      // 2027-01-02 plan-driven yn (effect=N): the pending chain step is for a
+      // different effect of the same card.  Decline this window without
+      // consuming the chain step (parity with flow.py try_execute).
+      return { kind: 'auto', choice: ['no'], auto: 'plan_effect_no',
+        detail: String((res as any).detail || 'explicit chain effect plan declines this yn window') };
+    }
     if (res.ok) {
       return completeFlowStep(state, step, res, _directPhase);
     }
     if (stepTargetsPrompt(step, prompt)) {
       return { kind: 'interrupt', reason: 'step_no_legal_mapping', step, detail: 'no legal offer maps to this step' };
+    }
+    if (prompt === 'select_effect_yn' && planDeclinesEffectYn(offers)) {
+      // 2027-01-02 user ruling: an ACTIVE flow that did not declare this
+      // optional trigger answers the window with an explicit plan-driven no
+      // (never the global mechanic default yes).  Same rule as flow.py.
+      state.auto_executed = (state.auto_executed || 0) + 1;
+      return { kind: 'auto', choice: ['no'], auto: 'plan_effect_no',
+        detail: 'active flow did not declare this optional effect: select_effect_yn answered no (plan-driven, not mechanic yes)' };
     }
     if (AUTO_PROMPTS.includes(prompt)) {
       const ar = mechanicAuto(prompt, params, offers, obs);

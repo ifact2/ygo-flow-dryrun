@@ -4,7 +4,7 @@
  * ygo-flow/1 `assert` predicates (2026-12-31):
  * model expectations that the real engine can disprove.
  *
- * Syntax (see the flow DSL design notes):
+ * Syntax (see docs/20261227-flow-dsl.md):
  *   {"op":"assert","id":"...","label":"...","expect":[
  *      {"stat":"opponent_lp","cmp":"lt","value":{"stat":"opponent_lp","at":"flow_start"}},
  *      {"side":"opponent","zone":"monster_zones","card_id":89631139,

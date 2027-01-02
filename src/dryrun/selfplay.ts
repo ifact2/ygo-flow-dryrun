@@ -2,7 +2,7 @@
 // Copyright (c) 2026 YgoPlayer contributors
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /**
- * L4 counterfactual self-play (see the private design notes).
+ * L4 counterfactual self-play (design docs/20261227-counterfactual-review-design.md).
  *
  * Replays a captured YRP from the start to a target decision, snapshots +
  * restores that duel state, checks restore equivalence, injects an alternative

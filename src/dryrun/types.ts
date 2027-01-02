@@ -4,7 +4,7 @@ import type { ResolutionInfo } from './resolution';
 
 /**
  * ygo-dryrun/1 types — shared by the in-process library, the HTTP sidecar and
- * the integration contract (see the ygo-flow-dryrun contract documentation).
+ * the integration contract (docs/20261227-core-dryrun-contract.md).
  */
 
 export type JsonValue =
@@ -150,7 +150,7 @@ export interface Hypothesis {
 }
 
 export interface DisruptionContext {
-  /** 我方剩余回合外干扰清单（结构由 P6 康数规格定义；dryrun 仅透传/回显） */
+  /** 我方剩余回合外干扰清单（host-provided structure; dryrun only passes it through / echoes it） */
   own_remaining?: unknown[];
   /** 对方已知康清单（同上） */
   opponent_known?: unknown[];
@@ -166,7 +166,7 @@ export interface DuelContext {
   turn_player?: number;
   /** Optional room.turnCount for display only. */
   turn?: number;
-  /** 康数上下文接口位（P6 规格）；dry-run 只透传并回显，不解释条目结构 */
+  /** host-provided disruption context; dry-run only passes it through and echoes it without interpreting entries */
   disruptions?: DisruptionContext;
 }
 

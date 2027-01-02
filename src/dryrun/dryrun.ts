@@ -29,6 +29,7 @@ import {
   indexFlowSteps,
   newFlowState,
   peek,
+  planDeclinesEffectYn,
   skipCurrentScope,
   stepTargetsPrompt,
   tryExecute,
@@ -37,7 +38,7 @@ import {
   type StepIndexInfo,
   type TryHooks,
 } from './flow-engine';
-import { buildPromptView, encodeChoice, promptOfMessage } from './offers';
+import { buildPromptView, chainOfferLabel, encodeChoice, promptOfMessage } from './offers';
 import { mechanicDefaultResponse } from './mechanic-defaults';
 import { evaluatePhasePlan, evaluateResponsePlan, selectChainAutoOffer } from './endgame';
 import { removeCapturedOn, withProcessOnCapture } from './process-listeners';
@@ -232,9 +233,9 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
   const errors: Issue[] = [];
   const trace: TraceEvent[] = [];
   // 2026-12-31 default decision chain (flow-internal mechanical defaults):
-  // ordered experience-default overrides + default point events.  Both are
-  // driven by the Python default_chain resolver, which ranks experience
-  // scripts and validates each suggested choice through this same dryrun.
+  // ordered optional host-default overrides + default point events.  Both
+  // may be supplied by the host candidate resolver, which validates each
+  // suggested choice through this same dryrun.
   const _opts: any = (input.options || {}) as any;
   const trackDefaults = _opts.track_defaults === true || Array.isArray(_opts.default_overrides);
   const defaultOverrides: any[] = Array.isArray(_opts.default_overrides)
@@ -310,6 +311,35 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
     if (outcome === 'executed') { rec.times += 1; rec.outcome = 'executed'; }
     else if (rec.outcome === 'not_reached' || rec.outcome === 'skipped') rec.outcome = outcome;
     return m;
+  };
+  // 2027-01-02: steps of an untaken conditional branch / skipped scope are
+  // deliberately NOT executed on this path.  Mark them outcome=skipped (never
+  // overwrite executed/failed) so the whole-flow verdict (all indexed steps
+  // executed|skipped) judges only the taken path; baseline.steps then never
+  // reports an untaken if/else branch as an unexecuted step of the flow.
+  const markSkippedSteps = (steps: any[] | undefined) => {
+    const todo: any[] = Array.isArray(steps) ? steps.slice() : [];
+    while (todo.length) {
+      const s: any = todo.pop();
+      if (!s || typeof s !== 'object') continue;
+      markStep(s, 'skipped');
+      if (s.op === 'if') {
+        if (Array.isArray(s.then)) todo.push(...s.then);
+        if (Array.isArray(s.else)) todo.push(...s.else);
+      } else if (s.op === 'while' || s.op === 'repeat' || s.op === 'scope') {
+        if (Array.isArray(s.steps)) todo.push(...s.steps);
+      } else if (s.op === 'branch') {
+        for (const c of (Array.isArray(s.cases) ? s.cases : [])) {
+          if (c && Array.isArray(c.steps)) todo.push(...c.steps);
+        }
+        if (Array.isArray(s.default)) todo.push(...s.default);
+      } else if (s.op === 'phase') {
+        if (Array.isArray(s.pre_steps)) todo.push(...s.pre_steps);
+      }
+    }
+  };
+  const onBranchSkip = (steps: FlowStep[], _reason: string) => {
+    markSkippedSteps(steps as any[]);
   };
 
   const warnKeys = new Set<string>();
@@ -698,7 +728,7 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
           // Neutral peek: opponent prompts never anchor a phase block (only
           // our decisions do, mirroring the live controller's observations).
           const _phNext = peek(flowState, obs,
-            { onUnknownCondition, prompt: '__opponent_branch__', previousObs: obs });
+            { onUnknownCondition, prompt: '__opponent_branch__', previousObs: obs, onBranchSkip });
           if (_phNext && _phNext.op === 'phase'
               && String((_phNext as any).owner || 'you') === 'opponent'
               && String((obs as any).turn_player || '') === 'opponent'
@@ -743,7 +773,7 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
         // on_mismatch rule applies (skip whole scope by default).
         try {
           const _oppNext = peek(flowState, obs,
-            { onUnknownCondition, prompt: '__opponent_branch__', previousObs: obs });
+            { onUnknownCondition, prompt: '__opponent_branch__', previousObs: obs, onBranchSkip });
           if (_oppNext && _oppNext.op === 'opponent') {
             const _m = (_oppNext as any).match || {};
             const _kind = String(_m.kind || 'any');
@@ -831,6 +861,11 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
               }
               skipCurrentScope(flowState);
               if (meta) markStep(_oppNext, 'skipped');
+              // 2027-01-02: the whole skipped scope is deliberately not run;
+              // every remaining step of it is skipped (executed steps stay
+              // executed), so a legally skipped opponent scope is not reported
+              // as an unexecuted step of the flow.
+              try { markSkippedSteps(((scope as any)?.steps || []) as any[]); } catch { /* ignore */ }
               pushTrace({ event: 'scope_skipped', step: meta ? meta.step : null,
                           path: meta ? meta.path : null, reason: 'opponent_scope_not_matched', prompt });
             }
@@ -1045,33 +1080,42 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
         // then falls back to the mechanic pass / forced-first.  Dryrun used to
         // pass every own window, so its "proof" diverged from the runtime for
         // self-chain flows.  Same precedence as endgame.ts and the runtime here.
-        const chainOffers: any[] = chains.map((c: any, i: number) => ({
-          id: 'chain:' + i, kind: 'chain',
-          card_id: c && c.code != null ? c.code : null,
-          card: {
+        // 2027-01-02 runtime label parity (WindBot ExternalPilot.TrySelectChain):
+        // the chain offer label carries the card label, desc, the forced marker
+        // and the DESC-SEGMENTED effect text.  Authors may therefore match an
+        // effect with desc_contains/text_contains identically in dryrun and at
+        // runtime; previously only the runtime label had the effect text.
+        const chainOffers: any[] = chains.map((c: any, i: number) => {
+          const forced = !!(c && (c.forced === 1 || c.forced === true));
+          const card: any = {
             known: !!(c && c.code),
             id: c && c.code != null ? c.code : undefined,
             name: c && c.code ? infra.cardDb.name(c.code) : '',
             seq: c ? c.sequence : undefined,
             controller: c && c.controller === viewPlayer ? 'you' : 'opponent',
             location: c ? c.location : undefined,
-          },
-          label: '连锁 ' + (i + 1) + ': ' + (c && c.code ? infra.cardDb.name(c.code) : '?') +
-            ' desc=' + (c && c.desc != null ? c.desc : ''),
-          desc: c ? c.desc : undefined,
-          forced: !!(c && (c.forced === 1 || c.forced === true)),
-        }));
+          };
+          const desc = c && c.desc != null ? c.desc : '';
+          return {
+            id: 'chain:' + i, kind: 'chain',
+            card_id: c && c.code != null ? c.code : null,
+            card,
+            label: chainOfferLabel(i, card, desc, forced, infra.cardDb),
+            desc: c ? c.desc : undefined,
+            forced,
+          };
+        });
         if (!anyForced) chainOffers.push({ id: 'no', kind: 'no', label: '不连锁（放弃这次连锁机会）' });
         const chainParams: any = { any_forced: anyForced };
         let chainChoice: string[] | null = null;
         let chainVia = '';
-        let explicitChainFailure: { step: any; detail: string } | null = null;
+        let explicitChainFailure: { step: any; detail: string; code?: string; reason?: string } | null = null;
         if (flowState) {
           try {
             let gate = false;
             const _nxt = peek(flowState, obs,
               { onUnknownCondition: (k, s) => onUnknownCondition(k, s, 'chain'),
-                prompt, previousObs, onPhaseAnchor });
+                prompt, previousObs, onPhaseAnchor, onBranchSkip });
             const _endNext = !!(_nxt && (_nxt as any).op === 'end');
             const _explicitChain = !!(_nxt && ((_nxt as any).op === 'chain' || (_nxt as any).op === 'chain_pass'));
             if (_endNext) {
@@ -1110,7 +1154,7 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
               if (trial) {
                 const fr: any = tryExecute(trial, 'select_chain', chainParams, chainOffers, obs,
                   { onUnknownCondition: (k, s) => onUnknownCondition(k, s, 'chain'),
-                    previousObs, onPhaseAnchor });
+                    previousObs, onPhaseAnchor, onBranchSkip });
                 if (fr && (fr.kind === 'step' || fr.kind === 'auto')) {
                   Object.assign(flowState as any, trial);
                   if (fr && Array.isArray((fr as any).warnings)) {
@@ -1154,9 +1198,26 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
                       choice: fr.choice, detail: fr.detail });
                   }
                 } else if (_explicitChain) {
+                  // 2027-01-02 P1 (draw-chain audit §5): keep the root cause of
+                  // the trial interrupt instead of collapsing every explicit
+                  // chain failure into "no matching chain offer".  The typical
+                  // case is a `phase X { chain ... }` pre-transition block when
+                  // the engine is already in X: the chain offer exists, the
+                  // pre_steps window is simply gone (phase_pre_window_missed).
+                  const _frInterrupt = !!(fr && (fr as any).kind === 'interrupt');
+                  const _frReason = _frInterrupt ? String((fr as any).reason || '') : '';
+                  const _frDetail = _frInterrupt ? String((fr as any).detail || '') : '';
+                  const _phaseMissed = _frReason === 'phase_pre_window_missed';
                   explicitChainFailure = {
                     step: _nxt,
-                    detail: 'no legal offer maps to this step: explicit chain step does not map this chain window (no matching chain offer or any_forced blocks chain_pass)',
+                    code: _phaseMissed ? 'phase_pre_window_missed' : 'step_no_legal_mapping',
+                    reason: _phaseMissed ? 'phase_pre_window_missed' : 'step_no_legal_mapping',
+                    detail: _phaseMissed
+                      ? (_frDetail ? _frDetail + ' ' : '') +
+                        '阶段内请用平级 chain：写 `phase X` 换行 `chain 卡名 { ... }`；`phase X { chain ... }` 的花括号是转入 X 之前的连锁（pre_steps），当前已在 X 或已过 X 时窗口已错过。'
+                      : (_frReason
+                        ? 'no legal offer maps to this step: explicit chain step does not map this chain window (' + _frReason + ')'
+                        : 'no legal offer maps to this step: explicit chain step does not map this chain window (no matching chain offer or any_forced blocks chain_pass)'),
                   };
                 } else if (fr && fr.kind === 'done') {
                   Object.assign(flowState as any, trial);
@@ -1184,7 +1245,8 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
           try { mf = metaOf(indexInfo, explicitChainFailure.step as any); } catch { mf = null; }
           const issue: Issue = {
             step: mf ? mf.step : null, path: mf ? mf.path : null,
-            code: 'step_no_legal_mapping', reason: 'step_no_legal_mapping',
+            code: explicitChainFailure.code || 'step_no_legal_mapping',
+            reason: explicitChainFailure.reason || 'step_no_legal_mapping',
             message: explicitChainFailure.detail, prompt,
             op: explicitChainFailure.step ? String((explicitChainFailure.step as any).op || '') : null,
           };
@@ -1328,7 +1390,7 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
         // card and optimistic mode assumes it exists in the opponent's deck.
         try {
           const _ann = peek(flowState, obs,
-            { onUnknownCondition, prompt, previousObs, onPhaseAnchor });
+            { onUnknownCondition, prompt, previousObs, onPhaseAnchor, onBranchSkip });
           if (_ann && _ann.op === 'announce') {
             const _code = resolveAnnounceCode(_ann, infra.cardDb);
             if (_code) {
@@ -1514,6 +1576,7 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
         prompt,
         previousObs,
         onPhaseAnchor,
+        onBranchSkip,
         onSkip: (step, reason) => {
           const m = metaOf(indexInfo, step);
           markStep(step, 'skipped');
@@ -1571,6 +1634,21 @@ export async function simulateBranch(ctx: BranchContext): Promise<BranchResult> 
       } catch (e) {
         finishWith('flow_interrupted', { code: 'flow_engine_error', reason: 'flow_engine_error', message: safeMessage(e), step: null });
         break;
+      }
+
+      // 2027-01-02 user ruling (parity with agent flow.py): an ACTIVE flow (or
+      // an in-flight action settlement whose steps are exhausted) answers an
+      // unwritten optional select_effect_yn with an explicit plan-driven no --
+      // never the global mechanical default yes.  No active flow -> unchanged.
+      if (pv.prompt === 'select_effect_yn' && planDeclinesEffectYn(pv.offers)) {
+        const _auto = res && (res as any).kind === 'auto' ? String((res as any).auto || '') : '';
+        if ((res as any).kind === 'done' && openActions.length > 0) {
+          res = { kind: 'auto', choice: ['no'], auto: 'plan_effect_no',
+            detail: 'active flow action settlement with no remaining step: unwritten optional select_effect_yn answered no (plan-driven)' } as any;
+        } else if (_auto === 'mechanic_yes') {
+          res = { kind: 'auto', choice: ['no'], auto: 'plan_effect_no',
+            detail: 'active flow did not declare this optional effect: select_effect_yn answered no (plan-driven, not mechanic yes)' } as any;
+        }
       }
 
       if (res.kind === 'step' && Array.isArray((res as any).warnings)) {
