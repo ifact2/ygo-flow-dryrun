@@ -3,6 +3,13 @@
 
 本仓库的变更记录。仓库处于**高频开发状态**：main 直推、无版本化发布、无稳定性保证；API/DSL 可能随时变化。设计/文档与代码的时间差请先读 README 顶部说明。
 
+## 2027-01-02 — 首页 README 精简重构：简述/示例/数据，更新历史迁入 CHANGELOG
+
+- README 收敛为「顶部固定声明横幅 + 简述 / 示例 / 数据」：顶部声明块（SPDX 头、标题、高频开发/main 直推警告、文档状态与 2027-01-01/02 更新注记、许可/BYO/无游戏数据声明，原第 1–13 行）**逐字保留**（与修改前 HEAD 字节级一致）；横幅下方移除设计速览、代码现状表、构建长文、安全说明、已知限制、许可与 WASM 长文、出处与公开范围等冗余章节，改为指向 `docs/`、`DRYRUN.md`、`tests/`、`LICENSE`、`THIRD_PARTY_NOTICES.md`。
+- 原 README 的更新历史/发行说明、出处与真机证据迁入本文件（见文末「历史记录（2027-01-02 自 README 迁入）」）；既有 CHANGELOG 条目与 as-of 注记原样保留，不丢失信息。横幅内的日期性更新注记按红线原字保留，其内容已在本文件既有同步条目中覆盖。
+- Docker 基础镜像构建步骤自 README 移入 `DRYRUN.md`（Base image build）；`docs/design-20270101.md` 与 `docs/core-dryrun-contract.md` 中指向 README 旧章节的两处指针同步更新。横幅内 `#许可与-wasm-说明` 锚点由「数据」章节的显式锚点承接。
+- 上层集成方统一表述为「可选集成宿主（optional integrating host）」，数据统一表述为「upstream-licensed BYO」；依赖方向单向（宿主 → ygo-flow-dryrun），本仓库完全自包含，不以任何私有上层仓库为使用前提。
+- 仅文档变更，无代码/测试改动。验证：`npx tsc --noEmit` 与 `node scripts/build-dryrun.js` 通过；`public_repo_check.py` 本仓库 0 命中、README 顶部声明块六要点齐全。全套 jest 需自备 `YGOPRO_DIR`（本次环境未设置，跳过）。
 ## 2027-01-02 — 同步 fork `85d043f`：if/else verdict、`phase_pre_window_missed`、chain label parity、`effect=N` + plan yn no（L2）
 
 > 历史条目中的「私有 fork/主仓」「私有测试」等措辞是当时口径；按 2027-01-02 口径，这些是上游 fork / 上层业务或 BYO 数据。历史条目中的测试数保留为当时实测。
@@ -119,3 +126,34 @@
 - 从 purerosefallen/koishipro-core.js v1.5.5（`ffbc5d4`）的 fork `dsh/duel-snapshot`（`eded99f`）抽取骨架：上游包装层源码/测试 + `src/dryrun/` 快照推演库 9 文件 + `dryrun-server.ts` + `tests/dryrun.spec.ts`（8 测试）+ `DRYRUN.md` + 脱敏英文 `docs/core-dryrun-contract.md` + `Dockerfile.dryrun` + srvpro2 快照通道补丁（MIT）。
 - 许可：根 LICENSE = AGPL-3.0-or-later；保留上游 MIT / GPL-2.0 / srvpro2 MIT 文本与 `THIRD_PARTY_NOTICES.md`（当时把 WASM 许可列为发布阻塞；2026-12-27 稍后维护者裁定按 AGPL 发布）。
 - 验证：dryrun 8/8、全套 48/48（需要 YGOPRO_DIR），构建 sidecar 成功。
+
+## 历史记录（2027-01-02 自 README 迁入）
+
+> 以下内容为原 README 中的历史/出处/证据与设计注记，2027-01-02 首页精简时迁入；上层集成方按当前口径统一称「可选集成宿主」（原文曾直呼宿主产品名），数据称 upstream-licensed BYO。测试数/时延为当时实测。
+
+### 2026-12-27 时的真机证据
+
+- 骨架抽取后，可选集成宿主报告了一次 test 旁路集成运行：两局、5 次真实 pending 快照，`core_dryrun` 调用全部可用且 ok（快照 GET 163–174 ms，sidecar 31–99 ms）。这验证了真实 pending 快照通道，但纠错回轮（dryrun error → 回喂 → 修订 → 安装）与 hypothesis 分支**没有在真机触发**（只有单测）。把那时的状态当作实验性证据，不是稳定结果。
+- 更广的可选集成宿主 agent 实验是负结果（0 胜 4 负）；这一层是基础设施，不是强玩家。
+
+### Fork 出处与提交链
+
+- Fork 基底：purerosefallen/koishipro-core.js v1.5.5，commit `ffbc5d4`。
+- Fork 提交链：`eded99f`（`dsh/duel-snapshot`，2026-12-27 首次抽取）→ `680d680`（2027-01-01 同步；`select_unselect_card` 的 `select_card` 映射、整数 card_id names）→ `b5fc858`（`prompt_mismatch` 文案：先列规范步骤 op，再注明它回答的引擎 prompt）→ `c314713`（chain gate 消费完成的 unselect plan；`select_unselect_card` 的 `resolution_incomplete` 可行动消息）→ `1e81713`（`chain` 步骤对同名卡的 `select_effect_yn`/`select_yesno` 隐含 yes；`phase-anchor.spec.ts` 新增 1 个用例）→ `3464f84`（2027-01-01 phase 瞬时语义、`phase End`/`end` 分离、`flow.auto` 移除、`spsummon` 改名、chain 无块）→ `2be396e`（2027-01-02 尾随 `end` 关闭 End phase frame）→ `e2d5b28`（`if/else/branch/loop/scope` 未走分支 `skipped`；verdict 只看实际路径；失败 dryrun 总有可执行 errors）→ `cf86ea6`（显式 chain pre-steps 的 `phase_pre_window_missed`）→ `4cd280e`（chain offer label 与运行期一致）→ `85d043f`（`effect=N` 按 `effect_desc` 过滤 offer；plan 驱动的 effect-yn no；无 `effect_desc` fail-closed；新增 `effect-number.spec.ts`）。
+- 本仓库是全新 git 历史：不包含上游/fork 的提交历史。
+- 相对基线的 16 个上游删除文件都是 `src/dryrun` 新增、`dryrun-server.ts`、dryrun 测试/构建文件与文档。
+- 内部笔记/报告、部署备注与本地测试快照不随本仓库分发。
+
+### 公开范围与依赖方向（补充上方各同步条目）
+
+- 控制器、authoring loop、默认决策候选源、经验/策略脚本运行库、复盘/评审（P6）与卡牌契约数据属于可选集成宿主或使用者自备数据（upstream-licensed BYO）；本仓库不 import 它们，缺少它们仍可构建/测试/推演。
+- 上游 fork 的增量补丁/bundle、内部报告与本地测试快照不随本仓库分发。
+- `Dockerfile.dryrun` 仍需 `ygo-srvpro2:aa4311f` 基础镜像；从 upstream srvpro2 + 公开补丁构建的完整步骤见 `DRYRUN.md`（Base image build，2027-01-02 自 README 移入）。`dist-dryrun/` 不提交。
+- 卡牌契约校准脚本/数据不在本仓库；侧车只负责真实快照推演，校准由使用者自己的流程完成。
+- `srvpro2` 补丁在本仓库独立维护；应用前按 `patches/README.md` 做 `git apply --check`，更新后跑 `tsc --noEmit`、启动与鉴权检查。
+- 所有 dryrun 测试以真实 OCGCore WASM 运行，需自备 `cards.cdb` 与 `script/`；合成/结构类测试见各 spec。尺寸/内存/CPU 边界与威胁模型在公开 demo 服务前仍需正式审查；sidecar 是可信对等方工具，不是互联网服务。
+
+### 设计注记（原 README「2027-01-01 设计速览」§5–§6）
+
+- **与卡牌契约库的关系**：上层业务/BYO 的卡牌行为契约库（Lua 静态提取 + 真实推演校准，数据不在本仓库）可以使用本 sidecar 的真实快照推演来校准：真实引擎观测到的 prompt 序列与静态契约对照并标记 verified / corrected / static_only。契约是辅助，真实 OCGCORE 仍是事实层。详见 `ygo-flow` 仓库的 `docs/card-contracts.md`。
+- **flow 自进化 RFC（愿景，未实现）**：2027-01-01 的 flow 自进化愿景把「中断」视为 flow 长出新分支的契机（把对手实际动作用 `opp` 写回、资源变化用 `if` 分支、复盘后沉淀进 flow 库）。这是愿景 / 待观察验证，不是实现承诺或语法规范，也不在本仓库代码中；该愿景尚未形成本仓库发布的公开规范，复盘/策略演进由集成宿主自行实现。

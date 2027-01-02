@@ -501,4 +501,4 @@ The canonical flow and its sha256 are never modified. L2 usage: `select_chain` o
 
 ## 14. Licence and data boundary
 
-Code in this repository is AGPL-3.0-or-later (fork additions) with upstream MIT/ GPL terms documented in README and THIRD_PARTY_NOTICES. Card data (`cards.cdb`, Lua, card text, limit lists) is BYO and not included. Upstream srvpro2 + the public patch can build the base image (see README build section).
+Code in this repository is AGPL-3.0-or-later (fork additions) with upstream MIT/ GPL terms documented in README and THIRD_PARTY_NOTICES. Card data (`cards.cdb`, Lua, card text, limit lists) is BYO and not included. Upstream srvpro2 + the public patch can build the base image (see DRYRUN.md, Base image build).

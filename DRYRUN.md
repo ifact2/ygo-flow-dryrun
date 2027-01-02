@@ -124,3 +124,32 @@ the cheap static `flow_check` (the separate `ygo-flow` repository).
   docs/design-20270101.md; the field-level contract (including effect
   decoration, default overrides, assert, phase, sub-flow/control probe inputs
   and verdict) is in docs/core-dryrun-contract.md §13.
+
+## Base image build (Docker)
+
+`Dockerfile.dryrun` uses `ygo-srvpro2:aa4311f` as its base image (that image's
+`node_modules` already contains the koishipro-core dependencies). Full steps to
+build that base image from upstream srvpro2 + this repository's public patch
+(moved here from the README on 2027-01-02):
+
+```bash
+# 1) Upstream srvpro2 (ElderLich/srvpro2, MIT) at aa4311f; card data is BYO
+git clone https://github.com/ElderLich/srvpro2.git /tmp/srvpro2
+cd /tmp/srvpro2
+git checkout aa4311f
+git apply --check /path/to/ygo-flow-dryrun/patches/srvpro2-core-dryrun.patch
+git apply /path/to/ygo-flow-dryrun/patches/srvpro2-core-dryrun.patch
+# Do not bundle game resources (cards.cdb / Lua / card images are user-mounted)
+docker build --build-arg NO_RESOURCE=1 -t ygo-srvpro2:aa4311f .
+
+# 2) Back in this repository, build the sidecar image
+cd /path/to/ygo-flow-dryrun
+npm ci && node scripts/build-dryrun.js
+docker build -f Dockerfile.dryrun -t ygo-core-dryrun:local .
+```
+
+The patch itself is MIT; it is a separate work from the AGPL dry-run library.
+Image builds need network access to fetch npm/upstream sources; do not bake
+downloaded scripts/card databases into the image. The snapshot channel must run
+on a private container network — never publish its port. Node: tested on
+18.18.2; the container uses Node 24.
