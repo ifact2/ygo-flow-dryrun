@@ -5,17 +5,18 @@
 > This repository is under active development. Changes are pushed directly to `main`; breaking changes may land at any time. There are no stability guarantees and no versioned releases yet. The HTTP sidecar API and the `ygo-flow-dryrun` response contract may change without notice — do not depend on it in production. Versioning will be introduced once the design stabilises.
 > **本仓库处于高频开发阶段**：所有修改直接推到 `main`，可能随时出现破坏性变更；**没有稳定性保证，也还没有版本化发布**，sidecar API 与推演契约可能随时变化，不建议用于生产依赖；稳定后再引入版本管理。
 
-> **文档状态：文档反映 2027-01-01/02 设计；代码已同步私有 fork `2be396e`（`dsh/duel-snapshot`，2027-01-02）。**
+> **文档状态：文档反映 2027-01-01/02 设计；代码已同步上游 fork `85d043f`（`dsh/duel-snapshot`，2027-01-02）。**
 > **2027-01-01 破坏性 DSL 更新（L2 已对齐）**：`phase X` 改为瞬时转阶段声明（平级后续步骤=该阶段行动；花括号只写转入前连锁 `chain`/`chain_pass`/`opp chain`）；`phase End` = 进入结束阶段、`end` = 回合真正结束（裸 `end` 自动展开为 `[phase End, end]`，`end { ... }` 不再接受）；`auto {}` 完全移除（`newFlowState` 忽略遗留 `auto`，机械默认无条件：`select_card` count=min / `select_option` 0 / `select_position` face_up_attack / `select_place` 首个合法 / `select_effect_yn`、`select_yesno` 默认 yes）；`spsummon_effect` 改名 `spsummon`（effect{} 内宏 / 顶层原语）；`chain 卡名`/`opp chain 卡名` 可无块。`phase End` 后紧跟 `end` 时尾随 `end` 关闭 End phase frame 并锚定父层（`2be396e`）。
-> 本仓库代码已包含 2026-12-31 / 2027-01-01 的推演增量（真实快照 `compile`=证明、逐行动结算、`assert`、`phase` 瞬时转阶段 / `opp phase`、显式 `chain`/`chain_pass`、`chain` 对同名卡 `select_effect_yn`/`select_yesno` 隐含 yes、默认决策链 override、`select_unselect_card` 的一次性 `select_card` 合并回答及 chain gate 前的自动消费、L4 self-play、单回合残局）；在本仓库实测全套 **21 suites / 124 tests 通过**（需自备 `YGOPRO_DIR`），sidecar 构建成功。控制器、经验脚本运行库、P6 复盘与卡牌契约数据等 L3 部分仍属私有主仓，不在本仓库；契约文档仅为 2026-12-27 版摘要（§13+ 尚未同步），设计速览见下文与 [docs/design-20270101.md](docs/design-20270101.md)。
+> **2027-01-02 更新（L2 已对齐）**：`effect=N` 传输装饰 `effect_desc`/`effect_trigger`/`effect_descs`/`effect_unresolved`——sidecar 只按 `effect_desc` 过滤 `select_chain` offer，无 `effect_desc` 时 fail-closed（绝不取首个 offer）；plan 驱动的 `select_effect_yn`：活跃 flow 未声明/非本效果的可选诱发由计划答 `no`（`plan_effect_no`）；`if/else/branch/loop/scope` 未走分支记 `skipped`（不是 `not_reached`），verdict 只判实际路径；保留显式 chain pre-steps 的 `phase_pre_window_missed`；chain offer label 与运行期一致（按 desc 分段 effect text）。
+> 本仓库代码已包含 2026-12-31 / 2027-01-01/02 的推演增量（真实快照 `compile`=证明、逐行动结算、`assert`、`phase` 瞬时转阶段 / `opp phase`、显式 `chain`/`chain_pass`、`chain` 对同名卡 `select_effect_yn`/`select_yesno` 隐含 yes、默认决策链 override、`select_unselect_card` 的一次性 `select_card` 合并回答及 chain gate 前的自动消费、L4 self-play、单回合残局）；在本仓库实测全套 **23 suites / 140 tests 通过**（dryrun 11 suites / 100 tests；需自备 `YGOPRO_DIR`），`npx tsc --noEmit` 与 sidecar 构建通过。控制器、authoring loop、默认决策候选源、经验/策略运行库、复盘/评审（P6）与卡牌契约数据等属于上层集成宿主/BYO，不在本仓库；字段级契约已补到 [docs/core-dryrun-contract.md](docs/core-dryrun-contract.md)（§13–§19+），设计速览见下文与 [docs/design-20270101.md](docs/design-20270101.md)。
 
 > **许可证：AGPL-3.0-or-later。** 本 fork 新增代码按 AGPL-3.0-or-later 发布（维护者 2026-12-27 裁定）；上游 koishipro-core.js 包装层是 MIT，其自带的 `libocgcore` WASM 构建来源/许可未完全确认，按 GPL-2.0-or-later 保守处理（GPL-2.0-or-later 允许 “or later”，组合作品整体按 AGPL-3.0-or-later 分发）。详见 [许可与 WASM 说明](#许可与-wasm-说明)。本仓库不包含任何卡牌数据库、Lua 脚本、卡文、卡图、禁限表或其他游戏素材；测试需要使用者自备 `YGOPRO_DIR`。
 
-**English brief.** The documentation reflects the YgoPlayer design as of 2027-01-01/02 and the code here is synced with private fork `2be396e` (2027-01-02). Adopted 2027-01-01 DSL semantics: `phase X` is an instant transition declaration (siblings are the in-phase actions, braces hold pre-transition chains only); `phase End` enters the End phase while `end` ends the turn (bare `end` expands to `[phase End, end]`); `flow.auto` is removed and mechanic defaults are unconditional (`select_card` count=min, `select_option` 0, `select_position` face_up_attack, `select_place` first legal, yn default yes); `spsummon_effect` is renamed `spsummon`; `chain <card>`/`opp chain <card>` may omit braces. This tree adds per-action resolution checks, `assert` checkpoints, instant phase transitions, opponent scopes, optimistic-unknown classification, the default decision chain overrides, explicit chain handling (a `chain <card>` step answers a same-card `select_effect_yn`/`select_yesno` window with yes, ahead of the mechanic default), the `2be396e` fix that closes the End phase frame after a trailing `end`, and the one-shot `select_card` mapping for `select_unselect_card` (a completed toggle plan is auto-consumed before the `select_chain` gate) on top of the upstream snapshot dry-run. The full suite (21 suites / 124 tests) passes in this repository with a user-provided `YGOPRO_DIR`; the sidecar builds successfully. The L3 controller, experience-script runtime, P6 review and card-contract data remain private and are not included. This tree is AGPL-3.0-or-later (fork additions) with the upstream koishipro-core.js wrapper under MIT; the bundled ocgcore WASM is conservatively treated as GPL-2.0-or-later.
+**English brief.** The documentation reflects the 2027-01-01/02 design and the code here is synced with upstream fork `85d043f` (2027-01-02). Adopted 2027-01-01 DSL semantics: `phase X` is an instant transition declaration (siblings are the in-phase actions, braces hold pre-transition chains only); `phase End` enters the End phase while `end` ends the turn (bare `end` expands to `[phase End, end]`); `flow.auto` is removed and mechanic defaults are unconditional (`select_card` count=min, `select_option` 0, `select_position` face_up_attack, `select_place` first legal, yn default yes); `spsummon_effect` is renamed `spsummon`; `chain <card>`/`opp chain <card>` may omit braces. This tree adds per-action resolution checks, `assert` checkpoints, instant phase transitions, opponent scopes, optimistic-unknown classification, the default decision chain overrides, explicit chain handling (a `chain <card>` step answers a same-card `select_effect_yn`/`select_yesno` window with yes, ahead of the mechanic default), the `2be396e` fix that closes the End phase frame after a trailing `end`, and the one-shot `select_card` mapping for `select_unselect_card` (a completed toggle plan is auto-consumed before the `select_chain` gate) on top of the upstream snapshot dry-run. The full suite (23 suites / 140 tests; dryrun 11 suites / 100 tests) passes in this repository with a user-provided `YGOPRO_DIR`; `tsc --noEmit` and the sidecar build pass. Added 2027-01-02: `effect=N` offer filtering by `effect_desc` (fail closed when absent), plan-driven effect-yn no (`plan_effect_no`), `skipped` verdicts for untaken if/else branches (verdict judges only the taken path), `phase_pre_window_missed`, and chain-offer label parity. The controller, authoring loop, default-candidate provider, experience/strategy runtime, review workflow and card-contract data are upper-layer business or BYO data and are not included; the dependency direction is host → ygo-flow-dryrun. This tree is AGPL-3.0-or-later (fork additions) with the upstream koishipro-core.js wrapper under MIT; the bundled ocgcore WASM is conservatively treated as GPL-2.0-or-later.
 
 `ygo-flow-dryrun` 是面向游戏王决斗 agent 的**实验性快照推演层（L2）**：把运行中的 OCGCore 对局快照恢复到新的 WASM 实例，再用**真实引擎**逐步执行 `ygo-flow/1` 计划。它是廉价 L1 静态检查器（独立仓库 `ygo-flow`，MIT）下面的引擎层。
 
-本仓库是 [purerosefallen/koishipro-core.js](https://github.com/purerosefallen/koishipro-core.js) **v1.5.5**（基线 `ffbc5d4`）的 fork。fork 分支 `dsh/duel-snapshot` 在上游包装层之上增加了快照 dry-run 库、HTTP sidecar、反事实 self-play、单回合残局与测试；本树于 2026-12-27 首次抽取（`eded99f`），2027-01-02 同步到 fork `2be396e`。上游 README 保留为 [README.upstream.md](README.upstream.md)。
+本仓库是 [purerosefallen/koishipro-core.js](https://github.com/purerosefallen/koishipro-core.js) **v1.5.5**（基线 `ffbc5d4`）的 fork。fork 分支 `dsh/duel-snapshot` 在上游包装层之上增加了快照 dry-run 库、HTTP sidecar、反事实 self-play、单回合残局与测试；本树于 2026-12-27 首次抽取（`eded99f`），2027-01-02 同步到 fork `85d043f`。上游 README 保留为 [README.upstream.md](README.upstream.md)。
 
 ## 2027-01-01 设计速览
 
@@ -43,14 +44,14 @@ ygo-dryrun-result/1 { ok, baseline, branches, comparison, errors, warnings, ... 
 - **逐行动最小结算**：每个 `activate` 必须推进到效果结算完成；每个 `summon`/`spsummon` 必须推进到召唤成功时点的全部触发效果 + 对方响应链 + 连锁清空（回到 `select_idle`/`select_battle` 或 `duel_end`）。行动停在结算提示且未引入未知 → `resolution_incomplete`（每个未结算行动一条，带 1-based 行号、`action_index/action_op/prompt`），`ok=false`；声明 `resolution_fallback` 不算过。
 - **合法未知截断**：结算中实际引入未知（抽卡身份 `drawn_card_identity` / 对方隐藏选择 `opponent_unknown_choice`）并完成该操作后，可在 `return unknown` 处截断；结果带 `pending_resolution`/`continuation_required`、`card_effects_verified=false`，运行期未知变已知后可续写。
 - **乐观未知**：dryrun 默认开启 `optimistic_unknown`（未知三态条件按 true、`announce` 的卡按对方卡组包含注入），但 `assumptions[]` 只放真正被后续 flow 依赖的乐观假设（带 `dependency`）；引擎已确定的抽卡/唯一合法选择等确定性结果与信息性说明进 `notes[]`。运行期永远使用安全三态（未知=false）。
-- **同源**：compile/dryrun 与运行期共用同一默认决策链、同一 override 契约、同一响应/阶段计划的优先级；compile 传入运行期有效的 session/flow 级 `response_plan`/`phase_plan` 与 obs `chain_owners` 守卫。显式 `place`/`chain`/`chain_pass`、强制单 offer、省略 `count`、`when` 守卫等规则在两侧一致；显式 `chain <卡>` 对同名卡的 `select_effect_yn`/`select_yesno` 窗口隐含 `yes`（优先于机械默认），`chain <卡>`（无块）只表示发动、不写显式结算步骤（`effect { }` 可省略，由引擎/默认链处理）；要表示不发动登场诱发用 `chain_pass`，或在 `spsummon` 宏里写空块/`pass`/`effect_no`。（运行期策略 guard 如已移除的 `gift_block` 属私有控制器的策略层，不在编译器/推演层。）
-- **不再有静默注入**：卡组默认 flow 的自动安装与 `auto.select_chain` 注入已删除（2027-01-01）；flow 只由 Agent 显式提交或经验脚本 `flow_install` 安装。compile 与运行期都只认 flow 自身 + session 级计划。
+- **同源**：compile/dryrun 与运行期共用同一默认决策链、同一 override 契约、同一响应/阶段计划的优先级；compile 传入运行期有效的 session/flow 级 `response_plan`/`phase_plan` 与 obs `chain_owners` 守卫。显式 `place`/`chain`/`chain_pass`、强制单 offer、省略 `count`、`when` 守卫等规则在两侧一致；显式 `chain <卡>` 对同名卡的 `select_effect_yn`/`select_yesno` 窗口隐含 `yes`（优先于机械默认），`chain <卡>`（无块）只表示发动、不写显式结算步骤（`effect { }` 可省略，由引擎/默认链处理）；要表示不发动登场诱发用 `chain_pass`，或在 `spsummon` 宏里写空块/`pass`/`effect_no`。（运行期策略 guard 如已移除的 `gift_block` 属集成宿主的策略层，不在编译器/推演层。）
+- **不再有静默注入**：卡组默认 flow 的自动安装与 `auto.select_chain` 注入已删除（2027-01-01）；flow 只由宿主/Agent 显式提交或宿主策略层显式安装。compile 与运行期都只认 flow 自身 + session 级计划。
 
 ### 3. 默认决策链（dryrun 侧）
 
-flow 内机械默认点（`select_place`、己方 `select_chain` 窗口、强制单 offer 自动）：**flow 显式步骤/response/phase_policy > 经验脚本默认（按置信度降序逐个试编译，第一个通过者接管）> 机械默认**。`flow.auto` 已移除（2027-01-01）。
+flow 内机械默认点（`select_place`、己方 `select_chain` 窗口、强制单 offer 自动）：**flow 显式步骤/response/phase_policy > 集成方可选默认候选（按置信度降序逐个试编译，第一个通过者接管）> 机械默认**。`flow.auto` 已移除（2027-01-01）。
 
-- 请求（additive）：`options.default_overrides: [{occurrence, prompt, source, choice, script?, confidence?}]`（按 flow 内 default 事件出现顺序 0 基定位）、`track_defaults: true`（回传 `default_events`）、`recent_decisions`（经验脚本上下文的 recent 种子）。
+- 请求（additive）：`options.default_overrides: [{occurrence, prompt, source, choice, script?, confidence?}]`（按 flow 内 default 事件出现顺序 0 基定位）、`track_defaults: true`（回传 `default_events`）、`recent_decisions`（可选宿主默认候选上下文的 recent 种子）。
 - 响应（additive）：`default_events[]`（每个默认点的 prompt/kind/offers/params/observation/mechanical_choice/source/override/recent_decisions）；`exp_default` override 会先校验 choice 与真实 offers 一致，否则 `flow_interrupted` + `default_override_invalid`。
 - 机械默认（无条件 `mechanicAuto`）：`select_card` count=min / `select_option` 0 / `select_position` face_up_attack / `select_place` 取首个合法 place / `select_effect_yn`、`select_yesno` 默认 yes；己方 `select_chain` 非 forced → pass、有 forced → 首个 forced。未写显式 `place` 时产生 warning `mechanic_auto_default`；其它 mechanic prompt 不进入默认链。
 
@@ -67,11 +68,11 @@ flow 内机械默认点（`select_place`、己方 `select_chain` 窗口、强制
 
 ### 5. 与卡牌契约库的关系
 
-私有主仓的卡牌行为契约库（172 卡；Lua 静态提取 + 真实推演校准）使用本 sidecar 的真实快照推演来校准：真实引擎观测到的 prompt 序列会与静态契约对照并标记 verified / corrected / static_only。契约是辅助，真实 OCGCORE 仍是事实层。详见 `ygo-flow` 仓库的 `docs/card-contracts.md`。
+上层业务/BYO 的卡牌行为契约库（Lua 静态提取 + 真实推演校准，数据不在本仓库）可以使用本 sidecar 的真实快照推演来校准：真实引擎观测到的 prompt 序列与静态契约对照并标记 verified / corrected / static_only。契约是辅助，真实 OCGCORE 仍是事实层。详见 `ygo-flow` 仓库的 `docs/card-contracts.md`。
 
 ### 6. flow 自进化 RFC（愿景，未实现）
 
-YgoPlayer 2027-01-01 的 RFC 把“中断”视为 flow 长出新分支的契机（把对手实际动作用 `opp` 写回、资源变化用 `if` 分支、在 P6 复盘沉淀进 flow 库）。**这是愿景 / 待观察验证，不是实现承诺或语法规范**，也不在本仓库代码中；详见私有主仓的 flow 自进化 RFC（不在本仓库）。
+2027-01-01 的 flow 自进化愿景把“中断”视为 flow 长出新分支的契机（把对手实际动作用 `opp` 写回、资源变化用 `if` 分支、复盘后沉淀进 flow 库）。**这是愿景 / 待观察验证，不是实现承诺或语法规范**，也不在本仓库代码中；该愿景尚未形成本仓库发布的公开规范，复盘/策略演进由集成宿主自行实现。
 
 ## 本仓库代码现状（2027-01-02 同步）
 
@@ -79,10 +80,10 @@ YgoPlayer 2027-01-01 的 RFC 把“中断”视为 flow 长出新分支的契机
 | --- | --- | --- |
 | `src/dryrun/*.ts` | 15 个文件：快照 dry-run 库（flow engine、offers、observation、cards、mechanic defaults、runtime、assertions、premises、resolution、process-listeners、selfplay、endgame、HTTP server）。 | AGPL-3.0-or-later |
 | `dryrun-server.ts` | sidecar 入口（`CORE_DRYRUN_HOST`、`CORE_DRYRUN_PORT`、`CORE_DRYRUN_TOKEN` / `CORE_DRYRUN_TOKEN_FILE`、`CORE_DRYRUN_MAX_CONCURRENT`、`CORE_DRYRUN_MAX_QUEUE`、`YGOPRO_DIR`）。 | AGPL-3.0-or-later |
-| `tests/` | 9 个 dryrun 测试文件（84 tests，AGPL-3.0-or-later）+ 上游包装层测试（MIT），全套 21 suites / 124 tests。需要 `YGOPRO_DIR`。 | AGPL-3.0-or-later / MIT |
+| `tests/` | 11 个 dryrun 测试文件（100 tests，AGPL-3.0-or-later；含 `chain-label-parity.spec.ts`、`effect-number.spec.ts`）+ 上游包装层测试（MIT），全套 23 suites / 140 tests。需要 `YGOPRO_DIR`。 | AGPL-3.0-or-later / MIT |
 | `DRYRUN.md` | 入口/语义简述。 | AGPL-3.0-or-later |
 | `docs/design-20270101.md` | 2027-01-01 推演设计速览。 | AGPL-3.0-or-later |
-| `docs/core-dryrun-contract.md` | 脱敏英文契约（2026-12-27 版）：快照通道、HTTP 载荷、语义、限制；§13+ 尚未同步。 | AGPL-3.0-or-later |
+| `docs/core-dryrun-contract.md` | 字段级契约：快照通道、HTTP 载荷、语义、限制 + §13–§19+（effect 装饰、默认 override、assert、phase、subflow/control 探测输入等）。 | AGPL-3.0-or-later |
 | `Dockerfile.dryrun`、`scripts/build-dryrun.js`、`tsconfig.dryrun.json` | sidecar 镜像/构建。 | AGPL-3.0-or-later |
 | `patches/srvpro2-core-dryrun.patch` | srvpro2 快照通道补丁（基线 ElderLich/srvpro2 `aa4311f`）。 | MIT |
 | `src/...`、`package.json`、`build.js`、上游测试等 | koishipro-core.js v1.5.5 包装层。 | MIT — `LICENSES/MIT-koishipro-core.txt` |
@@ -97,17 +98,38 @@ npm ci
 
 # 需要你自己的 YGOPRO_DIR：cards.cdb 与 script/（本仓库不提供任何游戏数据）：
 YGOPRO_DIR=/path/to/ygopro npx jest --runInBand
-# 只跑 dryrun 相关（9 suites）：
-YGOPRO_DIR=/path/to/ygopro npx jest tests/dryrun.spec.ts tests/dryrun-assert.spec.ts tests/dryrun-premises.spec.ts tests/dryrun-resolution.spec.ts tests/dryrun-static.spec.ts tests/phase-anchor.spec.ts tests/response-plan.spec.ts tests/select-unselect.spec.ts tests/selfplay.spec.ts --runInBand
+# 只跑 dryrun 相关（11 suites / 100 tests）：
+YGOPRO_DIR=/path/to/ygopro npx jest tests/dryrun.spec.ts tests/dryrun-assert.spec.ts tests/dryrun-premises.spec.ts tests/dryrun-resolution.spec.ts tests/dryrun-static.spec.ts tests/phase-anchor.spec.ts tests/response-plan.spec.ts tests/select-unselect.spec.ts tests/selfplay.spec.ts tests/chain-label-parity.spec.ts tests/effect-number.spec.ts --runInBand
+
+# 类型检查：
+npx tsc --noEmit
 
 # 构建 sidecar（CommonJS，输出 dist-dryrun/）：
 node scripts/build-dryrun.js
 node dist-dryrun/dryrun-server.js
 ```
 
-`Dockerfile.dryrun` 从本地 `ygo-srvpro2:aa4311f` 镜像构建（该镜像是 ElderLich/srvpro2 在该 commit 的构建，`node_modules` 已包含 koishipro-core 依赖）。构建 srvpro2 时用 `--build-arg NO_RESOURCE=1`，卡数据由使用者自备；不要把下载的脚本/卡库打进镜像。Dockerfile 是 Phase 0 起点，仍需通用的公开基础镜像方案。
+`Dockerfile.dryrun` 以 `ygo-srvpro2:aa4311f` 为基础镜像（该镜像 `node_modules` 已包含 koishipro-core 依赖）。从上游 srvpro2 + 本仓库公开补丁构建该基础镜像的完整步骤：
 
-2027-01-02 同步验证（在本仓库实测，代码同步到 fork `2be396e`）：dryrun 相关 9 suites / 84 tests 通过；全套 21 suites / 124 tests 通过（`YGOPRO_DIR` 使用本地素材）。此前 2027-01-01 的同步曾实测 `node scripts/build-dryrun.js` 成功（Node 18.18.2）；本次未改构建脚本。所有 dryrun 测试都以真实 OCGCore WASM 运行，需要使用者自备 `cards.cdb` 与 `script/`；合成/结构类测试见各 spec。
+```bash
+# 1) 上游 srvpro2（ElderLich/srvpro2，MIT）在 aa4311f；卡数据由使用者自备
+git clone https://github.com/ElderLich/srvpro2.git /tmp/srvpro2
+cd /tmp/srvpro2
+git checkout aa4311f
+git apply --check /path/to/ygo-flow-dryrun/patches/srvpro2-core-dryrun.patch
+git apply /path/to/ygo-flow-dryrun/patches/srvpro2-core-dryrun.patch
+# 不要打包游戏资源（cards.cdb / Lua / 卡图等由使用者挂载）
+docker build --build-arg NO_RESOURCE=1 -t ygo-srvpro2:aa4311f .
+
+# 2) 回到本仓库，构建 sidecar 镜像
+cd /path/to/ygo-flow-dryrun
+npm ci && node scripts/build-dryrun.js
+docker build -f Dockerfile.dryrun -t ygo-core-dryrun:local .
+```
+
+补丁本身是 MIT；它与 AGPL 的 dryrun 库是独立作品。镜像构建需联网拉取 npm/上游源码；不要把下载的脚本/卡库打进镜像；快照通道必须在私有容器网络运行，不要发布端口。
+
+2027-01-02 同步验证（在本仓库实测，代码同步到 fork `85d043f`）：dryrun 相关 11 suites / 100 tests 通过；全套 23 suites / 140 tests 通过（`YGOPRO_DIR` 使用本地素材）；`npx tsc --noEmit` 与 `node scripts/build-dryrun.js` 通过。所有 dryrun 测试都以真实 OCGCore WASM 运行，需要使用者自备 `cards.cdb` 与 `script/`；合成/结构类测试见各 spec。
 
 ### 2026-12-27 时的真机证据
 
@@ -131,7 +153,7 @@ node dist-dryrun/dryrun-server.js
 - 假设手牌不能注入；不支持的 prompt（`select_sum`、`announce_*`、`select_counter` 等）以 `unsupported_prompt` 结束。
 - 快照在一方 pending response 时可用；设计也支持 record-room pending 快照。
 - 快照精确重放是确定性的，但 dry run 是有界的单线探索，不是对整局决斗的证明。
-- `docs/core-dryrun-contract.md` 仍停在 2026-12-27 摘要；2026-12-31/2027-01-01 的字段级契约（§13+）尚未同步到本仓库。
+- `docs/core-dryrun-contract.md` 已补 §13–§19+ 字段级契约；上游 `srvpro2` 补丁与 sidecar 的部署仍需使用者自行完成（见构建章节）。
 
 ## 许可与 WASM 说明
 
@@ -146,27 +168,26 @@ node dist-dryrun/dryrun-server.js
 ## 出处
 
 - Fork 基底：purerosefallen/koishipro-core.js v1.5.5，commit `ffbc5d4`。
-- Fork 提交：`eded99f`（`dsh/duel-snapshot`，2026-12-27 首次抽取）→ `680d680`（2027-01-01 同步；`select_unselect_card` 的 `select_card` 映射、整数 card_id names）→ `b5fc858`（`prompt_mismatch` 文案：先列规范步骤 op，再注明它回答的引擎 prompt）→ `c314713`（chain gate 消费完成的 unselect plan；`select_unselect_card` 的 `resolution_incomplete` 可行动消息）→ `1e81713`（`chain` 步骤对同名卡的 `select_effect_yn`/`select_yesno` 隐含 yes；`phase-anchor.spec.ts` 新增 1 个用例）→ `3464f84`（2027-01-01 phase 瞬时语义、`phase End`/`end` 分离、`flow.auto` 移除、`spsummon` 改名、chain 无块）→ `2be396e`（2027-01-02 尾随 `end` 关闭 End phase frame）。
+- Fork 提交：`eded99f`（`dsh/duel-snapshot`，2026-12-27 首次抽取）→ `680d680`（2027-01-01 同步；`select_unselect_card` 的 `select_card` 映射、整数 card_id names）→ `b5fc858`（`prompt_mismatch` 文案：先列规范步骤 op，再注明它回答的引擎 prompt）→ `c314713`（chain gate 消费完成的 unselect plan；`select_unselect_card` 的 `resolution_incomplete` 可行动消息）→ `1e81713`（`chain` 步骤对同名卡的 `select_effect_yn`/`select_yesno` 隐含 yes；`phase-anchor.spec.ts` 新增 1 个用例）→ `3464f84`（2027-01-01 phase 瞬时语义、`phase End`/`end` 分离、`flow.auto` 移除、`spsummon` 改名、chain 无块）→ `2be396e`（2027-01-02 尾随 `end` 关闭 End phase frame）→ `e2d5b28`（`if/else/branch/loop/scope` 未走分支 `skipped`；verdict 只看实际路径；失败 dryrun 总有可执行 errors）→ `cf86ea6`（显式 chain pre-steps 的 `phase_pre_window_missed`）→ `4cd280e`（chain offer label 与运行期一致）→ `85d043f`（`effect=N` 按 `effect_desc` 过滤 offer；plan 驱动的 effect-yn no；无 `effect_desc` fail-closed；新增 `effect-number.spec.ts`）。
 - 本仓库是全新 git 历史：不包含上游/fork 的提交历史。
 - 相对基线的 16 个上游删除文件都是 `src/dryrun` 新增、`dryrun-server.ts`、dryrun 测试/构建文件与文档。
-- 内部笔记/报告、部署备注与私有测试快照不随本仓库分发。
+- 内部笔记/报告、部署备注与本地测试快照不随本仓库分发。
 
 ## 当前公开范围与后续同步
 
-已随 fork `2be396e` 同步到本仓库：
+已随 fork `85d043f` 同步到本仓库：
 
 - **`src/dryrun/`**（15 文件）：在 2026-12-27 的 9 文件基础上新增 `assertions.ts`、`premises.ts`、`resolution.ts`、`selfplay.ts`、`endgame.ts`、`process-listeners.ts`，并更新 `dryrun.ts`、`flow-engine.ts`、`offers.ts`、`observation.ts`、`types.ts`、`cards.ts`、`server.ts`、`runtime.ts`、`mechanic-defaults.ts`。
 - **`dryrun-server.ts`**：新增 `CORE_DRYRUN_MAX_CONCURRENT` / `CORE_DRYRUN_MAX_QUEUE` 背压配置，使用 AGPL 头。
-- **`tests/`**：新增 `dryrun-assert.spec.ts`、`dryrun-premises.spec.ts`、`dryrun-resolution.spec.ts`、`dryrun-static.spec.ts`、`phase-anchor.spec.ts`、`response-plan.spec.ts`、`select-unselect.spec.ts`、`selfplay.spec.ts`，并更新 `dryrun.spec.ts`；`b5fc858` 更新 `flow-engine.ts` 的 `prompt_mismatch` detail；`c314713` 在 `dryrun.ts` 的 chain gate 消费完成的 `unselect_plan`、给出可行动的 `resolution_incomplete`，并在 `tests/select-unselect.spec.ts` 新增 2 个用例；`1e81713` 在 `flow-engine.ts` 让 `chain` 步骤对同名卡 `select_effect_yn`/`select_yesno` 隐含 yes（有限定 `params.card` + `yes` offer），并在 `tests/phase-anchor.spec.ts` 新增 1 个用例；`3464f84` 更新 `flow-engine.ts`（phase 帧/`pre_steps`/`mechanicAuto`/尾随 end）、`dryrun.ts`（chain gate 消费尾随 end、wait → `phase_not_reached`）、`endgame.ts`/`selfplay.ts`（去 auto 依赖）及 `tests/{phase-anchor,dryrun}.spec.ts`（phase 瞬时/`phase End`/`end`/无 auto 语义）；`2be396e` 在 `flow-engine.ts` 的尾随 `end` 关闭 End phase frame 并锚定父层。全套 21 suites / 124 tests（dryrun 9 suites / 84 tests）通过（2027-01-02 实测）。
-- **文档**：`docs/design-20270101.md` 已随代码更新；README 顶部加入高频开发/无稳定性保证警告。
+- **`tests/`**：新增 `dryrun-assert.spec.ts`、`dryrun-premises.spec.ts`、`dryrun-resolution.spec.ts`、`dryrun-static.spec.ts`、`phase-anchor.spec.ts`、`response-plan.spec.ts`、`select-unselect.spec.ts`、`selfplay.spec.ts`，并更新 `dryrun.spec.ts`；`b5fc858` 更新 `flow-engine.ts` 的 `prompt_mismatch` detail；`c314713` 在 `dryrun.ts` 的 chain gate 消费完成的 `unselect_plan`、给出可行动的 `resolution_incomplete`，并在 `tests/select-unselect.spec.ts` 新增 2 个用例；`1e81713` 在 `flow-engine.ts` 让 `chain` 步骤对同名卡 `select_effect_yn`/`select_yesno` 隐含 yes（有限定 `params.card` + `yes` offer），并在 `tests/phase-anchor.spec.ts` 新增 1 个用例；`3464f84` 更新 `flow-engine.ts`（phase 帧/`pre_steps`/`mechanicAuto`/尾随 end）、`dryrun.ts`（chain gate 消费尾随 end、wait → `phase_not_reached`）、`endgame.ts`/`selfplay.ts`（去 auto 依赖）及 `tests/{phase-anchor,dryrun}.spec.ts`（phase 瞬时/`phase End`/`end`/无 auto 语义）；`2be396e` 在 `flow-engine.ts` 的尾随 `end` 关闭 End phase frame 并锚定父层；`e2d5b28`/`cf86ea6`/`4cd280e`/`85d043f` 更新 `dryrun.ts`/`flow-engine.ts`/`offers.ts`，新增 `tests/chain-label-parity.spec.ts` 与 `tests/effect-number.spec.ts`（后者使用真实卡号/卡名/desc 字面量，与仓库既有真实卡测试先例一致），并扩展 `tests/{dryrun,phase-anchor}.spec.ts`。全套 23 suites / 140 tests（dryrun 11 suites / 100 tests）通过（2027-01-02 实测）。
+- **文档**：`docs/design-20270101.md`、`docs/core-dryrun-contract.md`（§13–§19+ 字段级契约）、`CHANGELOG.md` 已随代码更新；README 顶部保留高频开发/无稳定性保证声明块。
 
-仍不在本仓库 / 后续同步：
+不在本仓库（上层业务/BYO）与依赖方向：
 
-- L3 控制器、默认决策链候选源、经验脚本运行库、P6 复盘与卡牌契约数据（私有主仓）。
-- `docs/core-dryrun-contract.md` 的 §13–§19 及 2026-12-31/2027-01-01 字段级追加（当前为 2026-12-27 脱敏英文摘要）。
-- 私有 fork 的增量补丁/bundle、内部报告与测试快照（仅作私有复核，不进公开仓历史）。
-- `Dockerfile.dryrun` 依赖本地 `ygo-srvpro2:aa4311f` 镜像；通用公开基础镜像/compose 方案与 `NO_RESOURCE=1` 说明仍待补齐。`dist-dryrun/` 不提交。
-- 卡牌契约校准脚本依赖私有主仓；本仓库不包含校准示例或卡牌数据。
-- `srvpro2` 补丁与主仓最新版本按忽略行尾空白比较无内容差异；同步时可直接取最新并重跑 tsc/启动/鉴权检查。
+- 控制器、authoring loop、默认决策候选源、经验/策略脚本运行库、复盘/评审（P6）与卡牌契约数据属于上层集成宿主或使用者自备数据；本仓库不 import 它们，缺少它们仍可构建/测试/推演。
+- 上游 fork 的增量补丁/bundle、内部报告与本地测试快照不随本仓库分发。
+- `Dockerfile.dryrun` 仍需 `ygo-srvpro2:aa4311f` 基础镜像；从 upstream srvpro2 + 公开补丁构建的步骤已写入构建章节。`dist-dryrun/` 不提交。
+- 卡牌契约校准脚本/数据不在本仓库；侧车只负责真实快照推演，校准由使用者自己的流程完成。
+- `srvpro2` 补丁在本仓库独立维护；应用前按 `patches/README.md` 做 `git apply --check`，更新后跑 `tsc --noEmit`、启动与鉴权检查。
 
-完整 2026-12-27 契约见 [docs/core-dryrun-contract.md](docs/core-dryrun-contract.md)；2027-01-01 设计见 [docs/design-20270101.md](docs/design-20270101.md)；变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+字段级契约（含 §13–§19+）见 [docs/core-dryrun-contract.md](docs/core-dryrun-contract.md)；设计见 [docs/design-20270101.md](docs/design-20270101.md)；变更记录见 [CHANGELOG.md](CHANGELOG.md)。

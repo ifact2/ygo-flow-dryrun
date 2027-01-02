@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Core dry-run contract: snapshot → local ocgcore restore → step-wise dry run
 
-> **Snapshot note (2027-01-02).** 本文档是 2026-12-27 契约的英文版；本仓库代码此后已同步到 fork `2be396e`（包含 §4.1 之后的引擎能力，见 [design-20270101.md](design-20270101.md)），但本文档尚未补入私有主仓契约文档的 §13–§19 及后续字段级追加。字段级契约的权威仍在私有主仓；本文件保留作快照通道/HTTP 传递层的早期契约参考。`select_unselect_card` is now modeled by the one-time `select_card` toggle plan (no longer a mechanic default or an unsupported prompt); a completed plan is auto-consumed before the `select_chain` gate, and a missing `select_card` step yields `resolution_incomplete` with an actionable message. `prompt_mismatch` details name the canonical step op first and then the engine prompts it answers. **2027-01-01 DSL breaking update (supersedes older `auto`/`phase` wording below):** `flow.auto` is removed — the dryrun engine's mechanic defaults are unconditional (`select_card count=min`, `select_option index=0`, `select_position face_up_attack`, `select_place first legal`, `select_yesno`/`select_effect_yn` default yes), and `newFlowState` ignores legacy `auto`; `phase X` is an instant transition declaration with `pre_steps` for pre-transition chains only; `phase End` enters the End phase while `end` ends the turn (bare `end` expands to `[phase End, end]`); `spsummon_effect` is renamed `spsummon`; `chain <card>` / `opp chain <card>` may omit braces. Sections below that still mention `flow.auto` or old phase blocks describe the historical 2026-12-27 contract.
+> **Snapshot note (2027-01-02).** 本文档原本是 2026-12-27 的脱敏英文契约；此后已同步到 fork `85d043f`（包含 §4.1 之后的引擎能力，见 [design-20270101.md](design-20270101.md)），并在 §13 补齐与 L1 `ygo-flow` 对接的字段级协议（effect 装饰、default override、assert、phase、子 flow/控制流探测输入、verdict）。本文档即公开字段级契约，不再指向其它仓库；如与代码有冲突，以本仓库源码与测试为准。`select_unselect_card` is modeled by the one-time `select_card` toggle plan (no longer a mechanic default or an unsupported prompt); a completed plan is auto-consumed before the `select_chain` gate, and a missing `select_card` step yields `resolution_incomplete` with an actionable message. `prompt_mismatch` details name the canonical step op first and then the engine prompts it answers. **2027-01-01/02 DSL breaking updates (supersede older `auto`/`phase` wording below):** `flow.auto` is removed — the dryrun engine's mechanic defaults are unconditional (`select_card count=min`, `select_option index=0`, `select_position face_up_attack`, `select_place first legal`, `select_yesno` default yes; an active flow that does not declare an optional `select_effect_yn` answers `no` with `plan_effect_no`), and `newFlowState` ignores legacy `auto`; `phase X` is an instant transition declaration with `pre_steps` for pre-transition chains only (explicit pre-step chain windows that were missed report `phase_pre_window_missed`); `phase End` enters the End phase while `end` ends the turn (bare `end` expands to `[phase End, end]`); `spsummon_effect` is renamed `spsummon`; `chain <card>` / `opp chain <card>` may omit braces; `effect=N` is transported as `effect_desc`/`effect_trigger`/`effect_descs` (see §13); untaken if/else/branch/loop/scope steps report `outcome=skipped` and the verdict judges only the taken path. Sections below that still mention `flow.auto` or old phase blocks describe the historical 2026-12-27 contract.
 
 Status: **experimental (2026-12-27 snapshot)**.  The library, sidecar and the
 srvpro2 snapshot-channel patch exist and were exercised on replay snapshots in
@@ -416,3 +416,89 @@ Boundaries (v1):
 4. Multi-point / tree hypotheses, hypothetical hand injection, and interpreting
    `disruptions` (structures, counting, visibility).
 5. An L3 controller implementation (outside this repository) and its tests.
+
+## 11. Sync status (2027-01-02)
+
+- Public source code synced from upstream fork `dsh/duel-snapshot` at `85d043f`.
+- Full suite: 23 suites / 140 tests; dryrun-related: 11 suites / 100 tests (`YGOPRO_DIR` required). `npx tsc --noEmit` and `node scripts/build-dryrun.js` pass.
+- The sidecar sees **concrete canonical steps only**. L1 expands `def`/`call` and resolves `try`/`any` before sending a request (see §13.6).
+
+## 12. 2027-01-02 semantics
+
+- **if/else verdict**: steps of untaken `if`/`else`/`branch` cases, skipped `while` bodies and skipped `opp` scopes are reported as `outcome='skipped'` (never `not_reached`). The L1 verdict (`core_dryrun.flow_success` / `verdict_errors`) judges only the taken path; `not_reached`/`failed` steps are reported with actionable errors (`step_not_executed`), and a failed verdict always carries non-empty errors (`steps_report_missing` when the engine gives no steps).
+- **`phase_pre_window_missed`**: an explicit chain pre-step of a `phase X { chain ... }` block whose transition window has already passed is reported as `phase_pre_window_missed` (not generic `step_no_legal_mapping`); the hint points at the sibling chain after `phase X`.
+- **chain label parity**: chain offer labels include the effect text segmented by `desc`, matching the runtime label (`desc=... effect text`), so `card_ref_ambiguous`/effect selection is consistent between L1 and L2.
+- **`effect=N`**: L1 sends the transport fields in §13.2. L2 filters `select_chain` offers by `effect_desc`; a chain step with `effect` but no resolved `effect_desc` (or with `effect_unresolved`) fails closed and never falls back to the first offer.
+- **plan-driven yn no**: when an active flow does not declare (or selects another effect for) an optional `select_effect_yn`, the flow engine answers `no` with `auto='plan_effect_no'`, `source='flow'`; this is checked before the mechanical yes default. `select_yesno` and free windows keep the mechanic yes default. An action step without `chain` still keeps the flow active while its own `select_chain` windows are mechanically passed by the host execution layer.
+
+## 13. Field-level contract (2027-01-01/02 additions)
+
+### 13.1 Request envelope (`ygo-dryrun-request/1`)
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `schema` | string | `ygo-dryrun-request/1` |
+| `snapshot_b64` | string | full WASM linear memory (base64) |
+| `pending_message_b64` | string | serialized pending `YGOProMsgResponseBase` |
+| `flow` | object | canonical `ygo-flow/1`; may contain transport decoration (§13.2) but no `defs`/`call`/`try`/`any` |
+| `duel_context` | object | `view_player` (0/1, required), optional `phase` (string or numeric bit), `turn_player`, `turn`, `disruptions` |
+| `hypotheses` | array | optional opponent-response hypotheses (see §6) |
+| `options` | object | optional; fields below |
+
+`options` fields: `max_decisions`, `max_step_executions`, `max_processes`, `static_confidence`, `optimistic_unknown`, `default_overrides`, `track_defaults`, `recent_decisions` (last 8), `session_phase_plan`, `session_phase_source`, `session_response_plan`, `session_response_source`, `obs_chain_owners`. `default_overrides` entries are `{occurrence: int (0-based flow-internal default index), prompt, source, choice: string[], script?, confidence?}`; `source='mechanic'` freezes the mechanical default for that occurrence. `track_defaults: true` (or any `default_overrides`) returns `baseline.default_events`. `default_events[]` entries: `{index, prompt, kind, offers, params, observation, mechanical_choice, source, override?, recent_decisions?}`.
+
+### 13.2 `effect=N` transport decoration
+
+L1 `ygo_flow.flow_effect.decorate_flow` deep-copies the canonical flow for the request only and adds to every `chain` step that has an `effect` selector:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `effect_desc` | int | engine description (`card_id*16+offset`) for the card-text ordinal |
+| `effect_trigger` | bool | whether the selected effect mode is trigger/quick optional/forced |
+| `effect_descs` | int[] | all resolvable descriptions of the card (context for matching and diagnostics) |
+| `effect_unresolved` | string | error reason (`effect_number_contract_missing`, `effect_number_contract_stale`, `effect_number_conflict`, `effect_number_missing`, `effect_selector_invalid`, …) — fail closed |
+
+The canonical flow and its sha256 are never modified. L2 usage: `select_chain` offer filtering compares the offer's `desc` with `effect_desc`; `select_effect_yn` maps `params.card` + `params.desc` against `effect_desc`/`effect_descs`; `effect_unresolved` or a missing `effect_desc` is unmatchable. If `flow` has no `effect` selector, behavior is unchanged.
+
+### 13.3 Default overrides and events
+
+- `options.default_overrides[]` (see §13.1) is applied at the 0-based flow-internal default occurrence. An `exp_default` override is validated against the real offers first; invalid → `flow_interrupted` + `default_override_invalid`.
+- Mechanical default for `select_place` = first `params.count` legal place offers; own `select_chain` = `['no']` when not forced, else `['chain:<first forced>']`.
+- With `track_defaults`, the response carries `baseline.default_events[]`; host compile loops resolve candidates in order, reusing resolved overrides as a prefix, then send a final overridden run.
+- `recent_decisions` is an optional context seed only; it is never required for correctness.
+
+### 13.4 `assert` checkpoints
+
+- Flow step `{op:'assert', id?, label?, expect: <predicate>}`. Predicates: numeric `{stat, cmp: eq|ne|lt|lte|gt|gte, value}` (or value `{stat, at:'flow_start'}` for `*_delta`), card-zone `{side: you|opponent, zone, card|card_id|name_contains, position?, exists?|count:{cmp,value}}`, combinators `all`/`any`/`not`; `expect` is AND, three-valued (`pass`/`fail`/`unknown`).
+- Evaluated after the previous action settles and all its prompts are consumed, at a free decision point. Result appears as `baseline.asserts[]` with `{step, path, op:'assert', id, label, outcome:'pass'|'fail'|'optimistic', message, checks}`.
+- Deterministic failure → `assert_failed` error (with the report); optimistic unknown → `outcome='optimistic'` and an entry in `assumptions[]` (`type='assert_unknown'`); non-optimistic unknown fails. L1 runtime turns a failed assert into an interrupt/replan; L2 never swallows it.
+
+### 13.5 Phase anchors and `pre_steps`
+
+- `phase <name>` / `opp phase <name>` steps carry `op:'phase', phase, owner?:'you'|'opponent', on_mismatch?:'skip'|'interrupt'`, `steps` (for `phase X { ... }` pre-transition chains) or `pre_steps` in canonical form; only `chain`/`chain_pass`/`opp chain` are allowed inside the pre-transition block.
+- L2 waits for the engine phase (`wait` result; reached at the wrong prompt → `phase_not_reached` interrupt), drives the opponent's phase transitions in dryrun, records trace event `phase_anchor` / `opponent phase_drive`, and increments `stats.phase_anchors`. A missed explicit pre-step chain window → `phase_pre_window_missed` (§12).
+- `phase End` enters the End phase; `end` ends the turn. A bare `end` expands to `[phase End, end]`; a trailing `end` after `phase End` closes the End phase frame and anchors the parent.
+
+### 13.6 Sub-flow and control-flow probing inputs
+
+- The sidecar is **not** given `defs`, `call`, `try`, or `any`: L1 (`flow_compile` + `flow_subflow.expand_calls` + `flow_control.probe_doc`) resolves them and sends only concrete steps. `docs/subflows-and-control.md` in the ygo-flow repository defines the L1 syntax/resolver/probe contract.
+- A control probe candidate is the **whole expanded flow** with the probed node replaced by one branch candidate and all remaining control nodes provisionally concretized (first branch); runtime-only keys (`_ctrl_id`, `_ref`) are stripped before sending. Each candidate is sent as a normal `/dryrun` request against the **same snapshot** (one snapshot per orchestration).
+- Feasibility verdict expected from the probe callback: `{ok: bool, errors: Issue[], snapshot_sha256?: string, degraded?: string}`. `ok` must mean the whole candidate flow succeeded (completed/handed to opponent, no errors, no unresolved actions) or legally cut on unknown information; L1 derives this from the `/dryrun` response (`flow_success`, `resolution_errors`).
+- Budget (host policy, not wire contract): at most 8 probes and 4000 ms per control node by default; short-circuit at the first feasible branch unless `full=true`; degraded engine → `verified=false` and host fallback (compile selection, then any-first/try-skip).
+- `subflow_calls` provenance and `subflow_expansion` are L1 results only; they are not expected in the sidecar response.
+
+### 13.7 Resolution and verdict
+
+- `baseline.resolution`: `{pending, continuation_required, unknown_introduced, actions[], incomplete_actions[], unknown_actions[], final_status}`. Each action: `{ordinal, action_op, step, path, settled, settle_prompt, pending, unknown_introduced, unknown_types[], prompt}`.
+- Per-action rule: each `activate`/`summon`/`spsummon` must settle (free prompt `select_idle`/`select_battle` or `duel_end`) or legally cut after introducing unknown information. Unsettled actions with no unknown → one `resolution_incomplete` error per action, `ok=false`; unknown-cut-only → `pending_resolution`/`continuation_required`, `card_effects_verified=false`.
+- `baseline.steps[]`: `{step, path, op, outcome: executed|skipped|failed|not_reached, times?}`. `skipped` = deliberately untaken branch/scope (§12). L1 treats any `not_reached`/`failed` as a verdict error.
+- `baseline.trace[]`: at least `opponent`, `scope_skipped`, `opponent_auto`, `assert`, `exp_default`, `phase_anchor`, plus `step` events with `op`, `choice`, `detail`.
+- Result envelope mirrors `baseline` top-level: `{schema:'ygo-dryrun-result/1', ok, snapshot:{bytes,sha256}, view_player, baseline, branches, comparison, errors, warnings, latency_ms, optimistic_unknown, optimistic_mode, assumptions, notes, resolution, asserts, default_events, disruptions?, engine?}`.
+
+### 13.8 Degradation
+
+- Missing snapshot / engine unavailable / timeout is an L1 warning/degradation (`simulation.level` `degraded`/`static`), never an accept/reject proof. `ok=false` with no errors should not happen for a real run; L1 synthesizes actionable verdict errors.
+
+## 14. Licence and data boundary
+
+Code in this repository is AGPL-3.0-or-later (fork additions) with upstream MIT/ GPL terms documented in README and THIRD_PARTY_NOTICES. Card data (`cards.cdb`, Lua, card text, limit lists) is BYO and not included. Upstream srvpro2 + the public patch can build the base image (see README build section).

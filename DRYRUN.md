@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # ygo-flow-dryrun — entry points and semantics
 
-> **2027-01-02 同步。** 本文件描述本仓库当前入口与语义；代码已同步到私有 fork `2be396e`（`src/dryrun/` 15 文件，9 个 dryrun 测试文件 / 84 tests；全套 21 suites / 124 tests），设计见 [docs/design-20270101.md](docs/design-20270101.md)。2027-01-01 起 DSL 语义变化：`phase` 瞬时转阶段、`phase End`/`end` 分离、`flow.auto` 移除（机械默认无条件）、`spsummon` 改名、`chain` 可无块，见下方。
+> **2027-01-02 同步。** 本文件描述本仓库当前入口与语义；代码已同步到上游 fork `85d043f`（`src/dryrun/` 15 文件，11 个 dryrun 测试文件 / 100 tests；全套 23 suites / 140 tests），设计见 [docs/design-20270101.md](docs/design-20270101.md)。2027-01-01/02 DSL 语义变化：`phase` 瞬时转阶段、`phase End`/`end` 分离、`flow.auto` 移除（机械默认无条件）、`spsummon` 改名、`chain` 可无块、`effect=N`（`effect_desc` 装饰/fail-closed）、plan 驱动的 effect-yn no、未走分支 `skipped` verdict，见下方。
 
 Snapshot dry-run for `ygo-flow/1`: restore an ocgcore duel snapshot into a
 fresh WASM module and step a flow through the real engine.  This complements
@@ -11,7 +11,7 @@ the cheap static `flow_check` (the separate `ygo-flow` repository).
 
 - Library: `src/dryrun/{types,flow-engine,offers,observation,mechanic-defaults,dryrun,runtime,cards,server,assertions,premises,resolution,process-listeners,selfplay,endgame}.ts`
 - HTTP sidecar: `dryrun-server.ts`; build with `node scripts/build-dryrun.js` → `dist-dryrun/`.
-- Tests: 9 dryrun spec files; run the full suite with `npx jest --runInBand`
+- Tests: 11 dryrun spec files (100 tests; full suite 23 suites / 140 tests); run the full suite with `npx jest --runInBand`
   (needs `YGOPRO_DIR` with `cards.cdb` and `script/`).
 - Image: `Dockerfile.dryrun` (built from a local `ygo-srvpro2:aa4311f` image;
   `NODE_PATH=/usr/src/app/node_modules`).
@@ -40,7 +40,9 @@ the cheap static `flow_check` (the separate `ygo-flow` repository).
   field and the L1 compiler rejects it (`text_auto_removed` / `auto_removed`).
   Mechanic defaults are unconditional: `select_card` `count=min`, `select_option`
   index 0, `select_position` face-up attack, `select_place` first legal place,
-  `select_effect_yn`/`select_yesno` default `yes`.
+  `select_yesno` default `yes`. An active flow that does not declare an optional
+  `select_effect_yn` answers `no` with `auto='plan_effect_no'`; a free window
+  (no active flow coverage) keeps the mechanic `yes` default.
 - `phase X` is an instant transition declaration: plain sibling steps after it
   are the in-phase actions and braces hold only pre-transition chain steps
   (`chain`/`chain_pass`/`opp chain`). The engine waits for the engine phase to
@@ -79,9 +81,21 @@ the cheap static `flow_check` (the separate `ygo-flow` repository).
   `prompt_mismatch` details name the canonical step op first and then the engine
   prompts it answers (e.g. `select_card` answers both `select_card` and
   `select_unselect_card` prompts).
+- `effect=N`: chain steps carry `effect_desc`/`effect_trigger`/`effect_descs`
+  (or `effect_unresolved`). The sidecar filters `select_chain` offers by
+  `effect_desc` and fails closed when it is missing (never the first offer).
+  `effect=N` without a resolved contract desc is unmatchable.
+- `if`/`else`/`branch`/loop/scope steps that are not taken on this run report
+  `outcome='skipped'` (never `not_reached`); the verdict judges only the taken
+  path. A failed run always carries actionable errors.
+- An explicit chain pre-step of a `phase X { chain ... }` block whose window has
+  passed reports `phase_pre_window_missed` (the hint suggests the sibling chain
+  after `phase X`). Chain offer labels use the same desc-segmented effect text
+  as the runtime (`tests/chain-label-parity.spec.ts`).
 - `assert` checkpoints, `phase` / `opp phase` anchors, `opp` scopes, per-action
   resolution tracking, optimistic unknown classification and the L4 self-play /
-  single-turn endgame helpers are included; see the 2027-01-01 design brief.
+  single-turn endgame helpers are included; see the 2027-01-01/02 design brief
+  and [docs/core-dryrun-contract.md](docs/core-dryrun-contract.md) §13.
 - Opponent non-chain auto prompts: deterministic passive default + warning
   `opponent_auto_default`.
 - A flow whose steps run out is `flow_completed`; reaching an opponent own-turn
@@ -106,6 +120,7 @@ the cheap static `flow_check` (the separate `ygo-flow` repository).
   hypothesis branches were not triggered live (unit tests only).
 - Licence: AGPL-3.0-or-later for the fork additions, as decided on 2026-12-27;
   the bundled ocgcore WASM provenance uncertainty is documented in README and
-  THIRD_PARTY_NOTICES.md. The 2027-01-01 design is described in
-  docs/design-20270101.md; the field-level contract summary still reflects the
-  2026-12-27 version.
+  THIRD_PARTY_NOTICES.md. The 2027-01-01/02 design is described in
+  docs/design-20270101.md; the field-level contract (including effect
+  decoration, default overrides, assert, phase, sub-flow/control probe inputs
+  and verdict) is in docs/core-dryrun-contract.md §13.

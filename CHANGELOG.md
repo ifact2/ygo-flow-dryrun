@@ -3,6 +3,24 @@
 
 本仓库的变更记录。仓库处于**高频开发状态**：main 直推、无版本化发布、无稳定性保证；API/DSL 可能随时变化。设计/文档与代码的时间差请先读 README 顶部说明。
 
+## 2027-01-02 — 同步 fork `85d043f`：if/else verdict、`phase_pre_window_missed`、chain label parity、`effect=N` + plan yn no（L2）
+
+> 历史条目中的「私有 fork/主仓」「私有测试」等措辞是当时口径；按 2027-01-02 口径，这些是上游 fork / 上层业务或 BYO 数据。历史条目中的测试数保留为当时实测。
+
+### 代码（fork `85d043f`）
+
+- `src/dryrun/dryrun.ts`、`src/dryrun/flow-engine.ts`、`src/dryrun/offers.ts`：未走的 if/else/branch/loop/scope 步骤记 `outcome='skipped'`（不是 `not_reached`），verdict 只判实际路径，失败推演总有可执行 errors；保留显式 chain pre-steps 的 `phase_pre_window_missed` 并提示同阶段平级 chain；chain offer label 与运行期一致（desc 分段 effect text）；`effect=N` 按 `effect_desc` 过滤 `select_chain` offer（无 `effect_desc` fail-closed，绝不取首个 offer）；plan 驱动的可选 `select_effect_yn` 答 `no`（`plan_effect_no`）。
+- 注释/文档按依赖单向性口径中性化：控制器/authoring/默认候选源/复盘属于集成宿主（YgoPlayer 等，可选）；内部宿主路径泛化为 `ygo_flow/...` 或宿主描述；移除内部成本字段。
+
+### 测试
+
+- 新增 `tests/chain-label-parity.spec.ts`、`tests/effect-number.spec.ts`；更新 `tests/dryrun.spec.ts`、`tests/phase-anchor.spec.ts`。全套 **23 suites / 140 tests** 通过（dryrun 相关 **11 suites / 100 tests**；`YGOPRO_DIR` 使用本地素材）；`npx tsc --noEmit`、`node scripts/build-dryrun.js` 通过。
+- `effect-number.spec.ts` 保留真实卡号/卡名/desc 字面量（与仓库既有真实卡测试先例一致；D11 裁定）。
+
+### 文档
+
+- `docs/core-dryrun-contract.md` 补 §11–§14（同步状态、2027-01-02 语义、§13 字段级契约：effect 装饰、default override/events、assert、phase、子 flow/控制流探测输入、resolution/verdict）；README/`DRYRUN.md`/`docs/design-20270101.md` 更新测试数、fork 提交链、Docker 基础镜像构建步骤（upstream srvpro2 + 公开补丁）与依赖单向性口径；README 顶部声明块保持不变。
+
 ## 2027-01-02 — 同步 fork `2be396e`：phase 瞬时语义 / `flow.auto` 移除 / `phase End` 与 `end` 分离 / `spsummon` 改名（L2）
 
 ### 破坏性更新（DSL 语义，与 L1 `ygo-flow` 对齐）
